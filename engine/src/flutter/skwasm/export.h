@@ -5,8 +5,9 @@
 #ifndef FLUTTER_SKWASM_EXPORT_H_
 #define FLUTTER_SKWASM_EXPORT_H_
 
-#include <emscripten.h>
-
-#define SKWASM_EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
+// 共有ライブラリ（libskwasm.so）から外へ出す関数の印。Dart の @Native から名前で引く
+// ので、可視性を default にして、リンカーが消さないよう used を付ける。
+#define SKWASM_EXPORT \
+  extern "C" __attribute__((visibility("default"), used))
 
 #endif  // FLUTTER_SKWASM_EXPORT_H_
