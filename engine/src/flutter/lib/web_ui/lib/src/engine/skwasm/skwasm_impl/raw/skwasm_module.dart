@@ -5,23 +5,7 @@
 @DefaultAsset('skwasm')
 library skwasm_impl;
 
-import 'dart:_wasm';
 import 'dart:ffi';
-import 'dart:js_interop';
-
-extension type WebAssemblyMemory._(JSObject _) implements JSObject {
-  external JSArrayBuffer get buffer;
-}
-
-extension type SkwasmInstance._(JSObject _) implements JSObject {
-  external WebAssemblyMemory get wasmMemory;
-}
-
-@JS('window._flutter_skwasmInstance')
-external SkwasmInstance get skwasmInstance;
-
-@pragma('wasm:import', 'skwasmWrapper.addFunction')
-external WasmI32 addFunction(WasmFuncRef function);
 
 @Native<Bool Function()>(symbol: 'skwasm_isMultiThreaded', isLeaf: true)
 external bool skwasmIsMultiThreaded();

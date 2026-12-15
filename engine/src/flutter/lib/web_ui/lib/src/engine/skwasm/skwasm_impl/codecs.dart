@@ -4,56 +4,59 @@
 
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:ui/src/engine.dart';
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
 import 'package:ui/ui.dart' as ui;
 
-class SkwasmBrowserImageDecoder extends BrowserImageDecoder {
-  SkwasmBrowserImageDecoder({
-    required super.contentType,
-    required super.dataSource,
-    required super.debugSource,
-  });
+// 画像のデコードは、ブラウザーのデコーダーではなく libskwasm.so（Skia の
+// コーデック）で行う。1 枚の画像は image_createFromEncoded、動く画像
+// （GIF・WebP のアニメーション）は animatedImage_* を使う。
 
-  @override
-  ui.Image generateImageFromVideoFrame(VideoFrame frame) {
-    final int width = frame.displayWidth.toInt();
-    final int height = frame.displayHeight.toInt();
-
-    final surface = renderer.pictureToImageSurface as SkwasmSurface;
-
-    final ImageHandle handle = imageCreateFromTextureSource(frame, width, height, surface.handle);
-
-    return EngineImage(
-      SkwasmImage(handle),
-      width,
-      height,
-      imageSource: VideoFrameImageSource(frame),
-    );
+/// 動かない画像を 1 枚だけ持つコーデック。
+class SkwasmImageDecoder implements ui.Codec {
+  factory SkwasmImageDecoder(Uint8List imageData) {
+    final SkDataHandle data = skDataCreate(imageData.length);
+    try {
+      copyBytesToNative(skDataGetPointer(data).cast<Uint8>(), imageData);
+      final ImageHandle handle = imageCreateFromEncoded(data);
+      if (handle == nullptr) {
+        throw ImageCodecException('Failed to decode image data');
+      }
+      return SkwasmImageDecoder._(handle);
+    } finally {
+      skDataDispose(data);
+    }
   }
-}
 
-class SkwasmDomImageDecoder extends HtmlBlobCodec {
-  SkwasmDomImageDecoder(super.blob, [this.width, this.height]);
+  SkwasmImageDecoder._(this._handle);
 
-  final int? width;
-  final int? height;
+  ImageHandle _handle;
 
   @override
-  FutureOr<ui.Image> createImageFromHTMLImageElement(
-    DomHTMLImageElement image,
-    int naturalWidth,
-    int naturalHeight,
-  ) {
-    return renderer.createImageFromTextureSource(
-      image,
-      width: width ?? naturalWidth,
-      height: height ?? naturalHeight,
-      transferOwnership: false,
-    );
+  void dispose() {
+    if (_handle != nullptr) {
+      imageDispose(_handle);
+      _handle = nullptr;
+    }
+  }
+
+  @override
+  int get frameCount => 1;
+
+  @override
+  int get repetitionCount => 0;
+
+  @override
+  Future<ui.FrameInfo> getNextFrame() async {
+    if (_handle == nullptr) {
+      throw StateError('Codec has been disposed.');
+    }
+    // 返す画像ごとに参照を足す。コーデックの側は dispose で手放す。
+    imageRef(_handle);
+    final image = EngineImage(SkwasmImage(_handle), imageGetWidth(_handle), imageGetHeight(_handle));
+    return SingleFrameInfo(image);
   }
 }
 
@@ -61,10 +64,7 @@ class SkwasmAnimatedImageDecoder implements ui.Codec {
   factory SkwasmAnimatedImageDecoder(Uint8List imageData, [int? width, int? height]) {
     final SkDataHandle data = skDataCreate(imageData.length);
     try {
-      final int dataAddress = skDataGetPointer(data).cast<Int8>().address;
-
-      final wasmMemory = JSUint8Array(skwasmInstance.wasmMemory.buffer);
-      wasmMemory.set(imageData.toJS, dataAddress);
+      copyBytesToNative(skDataGetPointer(data).cast<Uint8>(), imageData);
 
       final AnimatedImageHandle handle = animatedImageCreate(data, width ?? 0, height ?? 0);
       return SkwasmAnimatedImageDecoder._(handle);

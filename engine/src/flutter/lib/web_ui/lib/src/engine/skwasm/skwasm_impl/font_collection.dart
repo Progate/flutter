@@ -4,21 +4,13 @@
 
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:js_interop';
 import 'dart:typed_data';
 
-import 'package:meta/meta.dart';
 import 'package:ui/src/engine.dart';
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
-import 'package:ui/ui_web/src/ui_web.dart' as ui_web;
 
-// This URL was found by using the Google Fonts Developer API to find the URL
-// for Roboto. The API warns that this URL is not stable. In order to update
-// this, list out all of the fonts and find the URL for the regular
-// Roboto font. The API reference is here:
-// https://developers.google.com/fonts/docs/developer_api
-String _robotoUrl =
-    '${configuration.fontFallbackBaseUrl}roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2';
+// BrowserOS では、フォントをネットから取らず、アプリのアセット（FontManifest.json）と
+// OS に置いたファイルから読む。読み方は engine_browseros/assets.dart の assetManager。
 
 class SkwasmTypeface extends SkwasmObjectWrapper<RawTypeface> {
   SkwasmTypeface(SkDataHandle data)
@@ -27,8 +19,6 @@ class SkwasmTypeface extends SkwasmObjectWrapper<RawTypeface> {
 
 class SkwasmFontCollection implements FlutterFontCollection {
   SkwasmFontCollection() {
-    _fallbackRegistry = SkwasmFallbackRegistry(this);
-    fontFallbackManager = FontFallbackManager(_fallbackRegistry);
     setDefaultFontFamilies(<String>['Roboto']);
   }
 
@@ -56,20 +46,6 @@ class SkwasmFontCollection implements FlutterFontCollection {
   });
 
   @override
-  late FontFallbackManager fontFallbackManager;
-
-  late FallbackFontRegistry _fallbackRegistry;
-
-  @override
-  FallbackFontRegistry get fallbackFontRegistry => _fallbackRegistry;
-
-  @visibleForTesting
-  @override
-  set fallbackFontRegistry(FallbackFontRegistry? registry) {
-    _fallbackRegistry = registry!;
-  }
-
-  @override
   void clear() {
     fontCollectionDispose(handle);
     handle = fontCollectionCreate();
@@ -82,11 +58,14 @@ class SkwasmFontCollection implements FlutterFontCollection {
 
     /// We need a default fallback font for Skwasm, in order to avoid crashing
     /// while laying out text with an unregistered font. We chose Roboto to
-    /// match Android.
+    /// match Android. BrowserOS では OS に置いたフォントのファイルを Roboto として読む。
     if (!manifest.families.any((FontFamily family) => family.name == 'Roboto')) {
-      manifest.families.add(
-        FontFamily('Roboto', <FontAsset>[FontAsset(_robotoUrl, <String, String>{})]),
-      );
+      final String? fallbackPath = findFallbackFontFile();
+      if (fallbackPath != null) {
+        manifest.families.add(
+          FontFamily('Roboto', <FontAsset>[FontAsset(fallbackPath, <String, String>{})]),
+        );
+      }
     }
 
     final loadedFonts = <String>[];
@@ -109,34 +88,30 @@ class SkwasmFontCollection implements FlutterFontCollection {
   }
 
   Future<FontLoadError?> _downloadFontAsset(FontAsset asset, String family) async {
-    final HttpFetchResponse response;
+    final Uint8List? bytes;
     try {
-      response = await ui_web.assetManager.loadAsset(asset.asset) as HttpFetchResponse;
+      bytes = assetManager.readBytes(asset.asset);
     } catch (error) {
-      return FontDownloadError(ui_web.assetManager.getAssetUrl(asset.asset), error);
+      return FontDownloadError(assetManager.getAssetPath(asset.asset), error);
     }
-    if (!response.hasPayload) {
-      return FontNotFoundError(ui_web.assetManager.getAssetUrl(asset.asset));
+    if (bytes == null) {
+      return FontNotFoundError(assetManager.getAssetPath(asset.asset));
     }
 
-    final SkDataHandle fontData = await _loadDataFromResponse(response);
+    final SkDataHandle fontData = _skDataFromBytes(bytes);
     final bool success = _registerTypeface(family, fontData);
     skDataDispose(fontData);
 
     if (success) {
       return null;
     } else {
-      return FontInvalidDataError(ui_web.assetManager.getAssetUrl(asset.asset));
+      return FontInvalidDataError(assetManager.getAssetPath(asset.asset));
     }
   }
 
   @override
   Future<bool> loadFontFromBytes(Uint8List list, {String? fontFamily}) async {
-    final SkDataHandle fontData = skDataCreate(list.length);
-    final int dataAddress = skDataGetPointer(fontData).cast<Int8>().address;
-    final wasmMemory = JSUint8Array(skwasmInstance.wasmMemory.buffer);
-    wasmMemory.set(list.toJS, dataAddress);
-
+    final SkDataHandle fontData = _skDataFromBytes(list);
     final bool success = _registerTypeface(fontFamily, fontData);
     skDataDispose(fontData);
 
@@ -146,21 +121,10 @@ class SkwasmFontCollection implements FlutterFontCollection {
     return success;
   }
 
-  Future<SkDataHandle> _loadDataFromResponse(HttpFetchResponse response) async {
-    var length = 0;
-    final chunks = <JSUint8Array>[];
-    await response.read((JSUint8Array chunk) {
-      length += chunk.length;
-      chunks.add(chunk);
-    });
-    final SkDataHandle fontData = skDataCreate(length);
-    int dataAddress = skDataGetPointer(fontData).cast<Int8>().address;
-    final wasmMemory = JSUint8Array(skwasmInstance.wasmMemory.buffer);
-    for (final chunk in chunks) {
-      wasmMemory.set(chunk, dataAddress);
-      dataAddress += chunk.length;
-    }
-    return fontData;
+  SkDataHandle _skDataFromBytes(Uint8List bytes) {
+    final SkDataHandle data = skDataCreate(bytes.length);
+    copyBytesToNative(skDataGetPointer(data).cast<Uint8>(), bytes);
+    return data;
   }
 
   bool _registerTypeface(String? familyName, SkDataHandle fontData) {
@@ -178,27 +142,4 @@ class SkwasmFontCollection implements FlutterFontCollection {
     }
     return true;
   }
-
-  @override
-  void debugResetFallbackFonts() {
-    // ignore: invalid_use_of_visible_for_testing_member
-    FallbackFontService.instance.debugReset();
-    setDefaultFontFamilies(<String>['Roboto']);
-    fontFallbackManager = FontFallbackManager(SkwasmFallbackRegistry(this));
-    fontCollectionClearCaches(handle);
-  }
-}
-
-class SkwasmFallbackRegistry implements FallbackFontRegistry {
-  SkwasmFallbackRegistry(this._fontCollection);
-
-  final SkwasmFontCollection _fontCollection;
-
-  @override
-  Future<bool> loadFallbackFont(String familyName, Uint8List bytes) =>
-      _fontCollection.loadFontFromBytes(bytes, fontFamily: familyName);
-
-  @override
-  void updateFallbackFontFamilies(List<String> families) =>
-      _fontCollection.setDefaultFontFamilies(families);
 }

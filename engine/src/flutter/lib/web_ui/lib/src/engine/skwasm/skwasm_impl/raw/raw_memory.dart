@@ -18,23 +18,31 @@ final class Stack extends Opaque {}
 typedef StackPointer = Pointer<Stack>;
 
 /// Generic linear memory allocation
-@Native<StackPointer Function(Size)>(symbol: '_emscripten_stack_alloc', isLeaf: true)
+///
+/// libskwasm.so の C のスタック（__stack_pointer）とヒープ（malloc・free）を使う。
+/// skwasm/runtime.cc と skwasm/stack_ops.S にある。
+@Native<StackPointer Function(Size)>(symbol: 'skwasm_stackAlloc', isLeaf: true)
 external StackPointer stackAlloc(int length);
 
-@Native<StackPointer Function()>(symbol: 'emscripten_stack_get_current', isLeaf: true)
+@Native<StackPointer Function()>(symbol: 'skwasm_stackSave', isLeaf: true)
 external StackPointer stackSave();
 
-@Native<Void Function(StackPointer)>(symbol: '_emscripten_stack_restore', isLeaf: true)
+@Native<Void Function(StackPointer)>(symbol: 'skwasm_stackRestore', isLeaf: true)
 external void stackRestore(StackPointer pointer);
 
-@Native<Size Function()>(symbol: 'emscripten_stack_get_free', isLeaf: true)
+@Native<Size Function()>(symbol: 'skwasm_stackGetFree', isLeaf: true)
 external int stackGetFree();
 
-@Native<Pointer<Void> Function(Size)>(symbol: 'emscripten_builtin_malloc', isLeaf: true)
+@Native<Pointer<Void> Function(Size)>(symbol: 'skwasm_malloc', isLeaf: true)
 external Pointer<Void> heapAlloc(int length);
 
-@Native<Void Function(Pointer<Void>)>(symbol: 'emscripten_builtin_free', isLeaf: true)
+@Native<Void Function(Pointer<Void>)>(symbol: 'skwasm_free', isLeaf: true)
 external void heapFree(Pointer<Void> ptr);
+
+/// [bytes] を [destination] から始まる線形メモリーに写す。
+void copyBytesToNative(Pointer<Uint8> destination, Uint8List bytes) {
+  destination.asTypedList(bytes.length).setAll(0, bytes);
+}
 
 class StackScope {
   List<Pointer<Void>>? _heapPointers;

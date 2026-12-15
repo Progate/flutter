@@ -5,12 +5,7 @@
 @DefaultAsset('skwasm')
 library skwasm_impl;
 
-// TODO(simolus3): Remove these analyzer ignores, https://dartbug.com/63166.
-// ignore: unnecessary_import, import_internal_library
-import 'dart:_js_interop_wasm';
-import 'dart:_wasm';
 import 'dart:ffi';
-import 'dart:js_interop';
 
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
 
@@ -38,26 +33,10 @@ external ImageHandle imageCreateFromPixels(
 
 // We use a wasm import directly here instead of @Native since this uses an externref
 // in the function signature.
-ImageHandle imageCreateFromTextureSource(
-  JSAny frame,
-  int width,
-  int height,
-  SurfaceHandle handle,
-) => ImageHandle.fromAddress(
-  imageCreateFromTextureSourceImpl(
-    externRefForJSAny(frame),
-    width.toWasmI32(),
-    height.toWasmI32(),
-    handle.address.toWasmI32(),
-  ).toIntUnsigned(),
-);
-@pragma('wasm:import', 'skwasm.image_createFromTextureSource')
-external WasmI32 imageCreateFromTextureSourceImpl(
-  WasmExternRef? frame,
-  WasmI32 width,
-  WasmI32 height,
-  WasmI32 surfaceHandle,
-);
+/// エンコード済みのバイト列（PNG・JPEG・WebP・GIF など）をデコードして画像を作る。
+/// 読めなければ nullptr。
+@Native<ImageHandle Function(SkDataHandle)>(symbol: 'image_createFromEncoded', isLeaf: true)
+external ImageHandle imageCreateFromEncoded(SkDataHandle data);
 
 @Native<Void Function(ImageHandle)>(symbol: 'image_ref', isLeaf: true)
 external void imageRef(ImageHandle handle);

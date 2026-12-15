@@ -4,15 +4,17 @@
 
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:js_interop';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ui/src/engine.dart';
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
 import 'package:ui/ui.dart' as ui;
-import 'package:ui/ui_web/src/ui_web.dart' as ui_web;
 
+/// skwasm（libskwasm.so）で描く [Renderer]。
+///
+/// BrowserOS では Surface が同期に CPU で描くので、ウェブ版のような
+/// OffscreenCanvas・ImageBitmap・ブラウザーの画像デコーダーは使わない。
 class SkwasmRenderer extends Renderer {
   bool get isMultiThreaded => skwasmIsMultiThreaded();
 
@@ -117,11 +119,6 @@ class SkwasmRenderer extends Renderer {
   @override
   ui.ParagraphBuilder createParagraphBuilder(ui.ParagraphStyle style) =>
       SkwasmParagraphBuilder(style as SkwasmParagraphStyle, fontCollection);
-
-  @override
-  WebParagraphPainter createWebParagraphPainter(WebParagraph paragraph) {
-    throw UnimplementedError('WebParagraph is not supported on Skwasm');
-  }
 
   @override
   ui.ParagraphStyle createParagraphStyle({
@@ -317,12 +314,7 @@ class SkwasmRenderer extends Renderer {
   }
 
   @override
-  FutureOr<void> initialize() async {
-    rasterizer = OffscreenCanvasRasterizer(
-      (OffscreenCanvasProvider canvasProvider) => SkwasmSurface(canvasProvider),
-    );
-    return super.initialize();
-  }
+  Surface createSurface() => SkwasmSurface();
 
   @override
   Future<ui.Codec> instantiateImageCodec(
@@ -335,64 +327,18 @@ class SkwasmRenderer extends Renderer {
     if (contentType == null) {
       throw Exception('Could not determine content type of image from data');
     }
-    if (browserSupportsImageDecoder) {
-      final baseDecoder = SkwasmBrowserImageDecoder(
-        contentType: contentType.mimeType,
-        dataSource: list.toJS,
-        debugSource: 'encoded image bytes',
-      );
-      await baseDecoder.initialize();
-      if (targetWidth == null && targetHeight == null) {
-        return baseDecoder;
-      }
-      return ResizingCodec(
-        baseDecoder,
-        targetWidth: targetWidth,
-        targetHeight: targetHeight,
-        allowUpscaling: allowUpscaling,
-      );
-    } else {
-      if (contentType.isAnimated) {
-        return SkwasmAnimatedImageDecoder(list, targetWidth, targetHeight);
-      } else {
-        final DomBlob blob = createDomBlob(<ByteBuffer>[list.buffer]);
-        return SkwasmDomImageDecoder(blob, targetWidth, targetHeight);
-      }
+    final ui.Codec baseDecoder = contentType.isAnimated
+        ? SkwasmAnimatedImageDecoder(list)
+        : SkwasmImageDecoder(list);
+    if (targetWidth == null && targetHeight == null) {
+      return baseDecoder;
     }
-  }
-
-  @override
-  Future<ui.Codec> instantiateImageCodecFromUrl(
-    Uri uri, {
-    ui_web.ImageCodecChunkCallback? chunkCallback,
-  }) async {
-    final DomResponse response = await rawHttpGet(uri.toString());
-    final String? contentType = response.headers.get('Content-Type');
-    if (contentType == null) {
-      throw Exception('Could not determine content type of image at url $uri');
-    }
-    if (browserSupportsImageDecoder) {
-      final decoder = SkwasmBrowserImageDecoder(
-        contentType: contentType,
-        dataSource: response.body,
-        debugSource: uri.toString(),
-      );
-      await decoder.initialize();
-      return decoder;
-    } else {
-      final ByteBuffer buffer = await response.arrayBuffer();
-      final Uint8List data = buffer.asUint8List();
-      final ImageType? parsedContentType = detectImageType(data);
-      if (parsedContentType == null) {
-        throw Exception('Could not determine content type of image from data');
-      }
-      if (parsedContentType.isAnimated) {
-        return SkwasmAnimatedImageDecoder(data);
-      } else {
-        final DomBlob blob = createDomBlob(<ByteBuffer>[buffer]);
-        return SkwasmDomImageDecoder(blob);
-      }
-    }
+    return ResizingCodec(
+      baseDecoder,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      allowUpscaling: allowUpscaling,
+    );
   }
 
   @override
@@ -411,7 +357,7 @@ class SkwasmRenderer extends Renderer {
     if (_programs.containsKey(assetKey)) {
       return _programs[assetKey]!;
     }
-    return _programs[assetKey] = ui_web.assetManager.load(assetKey).then((ByteData data) {
+    return _programs[assetKey] = assetManager.load(assetKey).then((ByteData data) {
       return SkwasmFragmentProgram.fromBytes(assetKey, data.buffer.asUint8List());
     });
   }
@@ -438,57 +384,6 @@ class SkwasmRenderer extends Renderer {
     baseline: baseline,
     lineNumber: lineNumber,
   );
-
-  @override
-  ui.Image createImageFromImageBitmap(DomImageBitmap imageSource) {
-    // Cache the dimensions before passing the image to the texture source creator,
-    // which may transfer ownership of the bitmap to a web worker and detach it.
-    final int width = imageSource.width;
-    final int height = imageSource.height;
-
-    final ImageHandle handle = imageCreateFromTextureSource(
-      imageSource,
-      width,
-      height,
-      (pictureToImageSurface as SkwasmSurface).handle,
-    );
-    return EngineImage(
-      SkwasmImage(handle),
-      width,
-      height,
-      imageSource: ImageBitmapImageSource(imageSource),
-    );
-  }
-
-  @override
-  FutureOr<ui.Image> createImageFromTextureSource(
-    JSAny textureSource, {
-    required int width,
-    required int height,
-    required bool transferOwnership,
-  }) async {
-    // If the caller does not wish to transfer ownership, or if the runtime environment
-    // is multi-threaded and the provided texture type cannot be natively transferred
-    // between threads, convert the texture to a transferable DomImageBitmap first.
-    if (!transferOwnership || (isMultiThreaded && !_isTransferable(textureSource))) {
-      textureSource = (await createImageBitmap(textureSource, (
-        x: 0,
-        y: 0,
-        width: width,
-        height: height,
-      ))).toJSAnyShallow;
-    }
-    final ImageHandle handle = imageCreateFromTextureSource(
-      textureSource as JSObject,
-      width,
-      height,
-      (pictureToImageSurface as SkwasmSurface).handle,
-    );
-    return EngineImage(SkwasmImage(handle), width, height);
-  }
-
-  bool _isTransferable(JSAny object) =>
-      object.isA<DomImageBitmap>() || object.isA<VideoFrame>() || object.isA<DomOffscreenCanvas>();
 
   @override
   void dumpDebugInfo() {
@@ -528,25 +423,9 @@ class SkwasmRenderer extends Renderer {
         };
         downloadDebugInfo('live_object_counts', countsJson);
       });
-
-      var i = 0;
-      for (final ViewRasterizer viewRasterizer in rasterizers.values) {
-        final Map<String, dynamic>? debugJson = viewRasterizer.dumpDebugInfo();
-        if (debugJson != null) {
-          downloadDebugInfo('flutter-scene$i', debugJson);
-          i++;
-        }
-      }
     }
   }
 
   @override
-  void debugResetRasterizer() {
-    rasterizer = OffscreenCanvasRasterizer(
-      (OffscreenCanvasProvider canvasProvider) => SkwasmSurface(canvasProvider),
-    );
-  }
-
-  @override
-  Surface get pictureToImageSurface => (rasterizer as OffscreenCanvasRasterizer).offscreenSurface;
+  late final Surface pictureToImageSurface = createSurface();
 }

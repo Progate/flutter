@@ -4,24 +4,17 @@
 
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:ui/src/engine.dart';
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
 import 'package:ui/ui.dart' as ui;
-import 'package:ui/ui_web/src/ui_web.dart' as ui_web;
 
 const String _kWeightAxisTag = 'wght';
 
-final List<String> _testFonts = <String>['FlutterTest', 'Ahem'];
-List<String> _computeEffectiveFontFamilies(List<String> fontFamilies) {
-  if (!ui_web.TestEnvironment.instance.forceTestFonts) {
-    return fontFamilies;
-  }
-  final Iterable<String> filteredFonts = fontFamilies.where(_testFonts.contains);
-  return filteredFonts.isEmpty ? _testFonts : filteredFonts.toList();
-}
+// BrowserOS には試験用のフォントへ差し替える仕組み（ui_web.TestEnvironment）が無いので、
+// 指定されたフォントをそのまま使う。
+List<String> _computeEffectiveFontFamilies(List<String> fontFamilies) => fontFamilies;
 
 int getFourByteTag(String s) {
   assert(s.length == 4);
@@ -94,7 +87,6 @@ class SkwasmParagraph extends SkwasmObjectWrapper<RawParagraph> implements ui.Pa
   SkwasmParagraph(ParagraphHandle handle)
     : super(handle, (ParagraphHandle h) => paragraphDispose(h), 'Paragraph');
 
-  bool _hasCheckedForMissingCodePoints = false;
 
   @override
   double get width => paragraphGetWidth(handle);
@@ -132,24 +124,8 @@ class SkwasmParagraph extends SkwasmObjectWrapper<RawParagraph> implements ui.Pa
   @override
   void layout(ui.ParagraphConstraints constraints) {
     paragraphLayout(handle, constraints.width);
-    if (!ui_web.TestEnvironment.instance.disableFontFallbacks && !_hasCheckedForMissingCodePoints) {
-      _hasCheckedForMissingCodePoints = true;
-      final int missingCodePointCount = paragraphGetUnresolvedCodePoints(handle, nullptr, 0);
-      if (missingCodePointCount > 0) {
-        withStackScope((StackScope scope) {
-          final Pointer<Uint32> codePointBuffer = scope.allocUint32Array(missingCodePointCount);
-          final int returnedCodePointCount = paragraphGetUnresolvedCodePoints(
-            handle,
-            codePointBuffer,
-            missingCodePointCount,
-          );
-          assert(missingCodePointCount == returnedCodePointCount);
-          FallbackFontService.instance.addMissingCodePoints(
-            codePointBuffer.toUint32List(missingCodePointCount),
-          );
-        });
-      }
-    }
+    // BrowserOS ではフォールバックのフォントをネットから取らない（足りない字の
+    // 洗い出しもしない）。フォントはアプリのアセットと OS のものだけを使う。
   }
 
   List<ui.TextBox> _convertTextBoxList(TextBoxListHandle listHandle) {
@@ -959,110 +935,11 @@ class SkwasmParagraphBuilder extends SkwasmObjectWrapper<RawParagraphBuilder>
     skString16Free(stringHandle);
   }
 
-  static final DomV8BreakIterator _v8BreakIterator = createV8BreakIterator();
-  static final DomSegmenter _graphemeSegmenter = createIntlSegmenter(granularity: 'grapheme');
-  static final DomSegmenter _wordSegmenter = createIntlSegmenter(granularity: 'word');
-  static final DomTextDecoder _utf8Decoder = DomTextDecoder();
-
-  void _addSegmenterData() => withStackScope((StackScope scope) {
-    // Because some of the string processing is dealt with manually in dart,
-    // and some is handled by the browser, we actually need both a dart string
-    // and a JS string. Converting from linear memory to Dart strings or JS
-    // strings is more efficient than directly converting to each other, so we
-    // just create both up front here.
-    final Pointer<Uint32> outSize = scope.allocUint32Array(1);
-    final Pointer<Uint8> utf8Data = paragraphBuilderGetUtf8Text(handle, outSize);
-
-    final String text;
-    final JSString jsText;
-    if (utf8Data == nullptr) {
-      text = '';
-      jsText = ''.toJS;
-    } else {
-      text = utf8.decode(utf8Data.toUint8List(outSize.value));
-      jsText = _utf8Decoder.decode(
-        // In an ideal world we would just use a subview of wasm memory rather
-        // than a slice, but the TextDecoder API doesn't work on shared buffer
-        // sources yet.
-        // See https://bugs.chromium.org/p/chromium/issues/detail?id=1012656
-        JSUint8Array(
-          skwasmInstance.wasmMemory.buffer,
-        ).slice(utf8Data.address, utf8Data.address + outSize.value),
-      );
-    }
-
-    _addGraphemeBreakData(text, jsText);
-    _addWordBreakData(text, jsText);
-    _addLineBreakData(text, jsText);
-  });
-
-  UnicodePositionBufferHandle _createBreakPositionBuffer(
-    String text,
-    JSString jsText,
-    DomSegmenter segmenter,
-  ) {
-    final DomIteratorWrapper<DomSegment> iterator = segmenter.segmentRaw(jsText).iterator();
-    final breaks = <int>[];
-    while (iterator.moveNext()) {
-      breaks.add(iterator.current.index);
-    }
-    breaks.add(text.length);
-
-    final UnicodePositionBufferHandle positionBuffer = unicodePositionBufferCreate(breaks.length);
-    final Pointer<Uint32> buffer = unicodePositionBufferGetDataPointer(positionBuffer);
-    for (var i = 0; i < breaks.length; i++) {
-      buffer[i] = breaks[i];
-    }
-    return positionBuffer;
-  }
-
-  void _addGraphemeBreakData(String text, JSString jsText) {
-    final UnicodePositionBufferHandle positionBuffer = _createBreakPositionBuffer(
-      text,
-      jsText,
-      _graphemeSegmenter,
-    );
-    paragraphBuilderSetGraphemeBreaksUtf16(handle, positionBuffer);
-    unicodePositionBufferFree(positionBuffer);
-  }
-
-  void _addWordBreakData(String text, JSString jsText) {
-    final UnicodePositionBufferHandle positionBuffer = _createBreakPositionBuffer(
-      text,
-      jsText,
-      _wordSegmenter,
-    );
-    paragraphBuilderSetWordBreaksUtf16(handle, positionBuffer);
-    unicodePositionBufferFree(positionBuffer);
-  }
-
-  void _addLineBreakData(String text, JSString jsText) {
-    final List<LineBreakFragment> lineBreaks = breakLinesUsingV8BreakIterator(
-      text,
-      jsText,
-      _v8BreakIterator,
-    );
-    final LineBreakBufferHandle lineBreakBuffer = lineBreakBufferCreate(lineBreaks.length + 1);
-    final Pointer<LineBreak> lineBreakPointer = lineBreakBufferGetDataPointer(lineBreakBuffer);
-
-    // First line break is always zero. The buffer is zero initialized, so we can just
-    // skip the first one.
-    for (var i = 0; i < lineBreaks.length; i++) {
-      final LineBreakFragment fragment = lineBreaks[i];
-      lineBreakPointer[i + 1].position = fragment.end;
-      lineBreakPointer[i + 1].lineBreakType = fragment.type == LineBreakType.mandatory
-          ? kHardLineBreak
-          : kSoftLineBreak;
-    }
-    paragraphBuilderSetLineBreaksUtf16(handle, lineBreakBuffer);
-    lineBreakBufferFree(lineBreakBuffer);
-  }
-
   @override
   ui.Paragraph build() {
-    if (!skwasmIsHeavy()) {
-      _addSegmenterData();
-    }
+    // 字・語・行の区切りは libskwasm.so の ICU（skwasm_heavy の
+    // paragraph_builder_builtin_icu）が求めるので、ここでは渡さない。
+    assert(skwasmIsHeavy());
     final paragraph = SkwasmParagraph(paragraphBuilderBuild(handle));
     while (textStyleStack.isNotEmpty) {
       final SkwasmNativeTextStyle style = textStyleStack.removeLast();

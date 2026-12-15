@@ -5,55 +5,26 @@
 @DefaultAsset('skwasm')
 library skwasm_impl;
 
-// TODO(simolus3): Remove these analyzer ignores, https://dartbug.com/63166.
-// ignore: unnecessary_import, import_internal_library
-import 'dart:_js_interop_wasm';
-import 'dart:_wasm';
 import 'dart:ffi';
-import 'dart:js_interop';
 
 import 'package:ui/src/engine/skwasm/skwasm_impl.dart';
+
+// libskwasm.so の Surface。呼んだスレッドで同期に描き、結果をピクセル列
+// （RGBA 8888・premul・sRGB）に残す。skwasm/surface.cc を参照。
 
 final class RawSurface extends Opaque {}
 
 typedef SurfaceHandle = Pointer<RawSurface>;
 
-final class RawRenderCallback extends Opaque {}
-
-typedef OnRenderCallbackHandle = Pointer<RawRenderCallback>;
-
-typedef CallbackId = int;
-
 @Native<SurfaceHandle Function()>(symbol: 'surface_create', isLeaf: true)
 external SurfaceHandle surfaceCreate();
 
-// We use a wasm import directly here instead of @Native since this uses an externref
-// in the function signature.
-CallbackId surfaceSetCanvas(SurfaceHandle handle, JSAny canvas) =>
-    surfaceSetCanvasImpl(handle.address.toWasmI32(), externRefForJSAny(canvas)).toIntUnsigned();
-@pragma('wasm:import', 'skwasm.surface_setCanvas')
-external WasmI32 surfaceSetCanvasImpl(WasmI32 surfaceHandle, WasmExternRef? frame);
-
-@Native<Int32 Function(SurfaceHandle, Int, Int)>(symbol: 'surface_setSize', isLeaf: true)
-external CallbackId surfaceSetSize(SurfaceHandle surface, int width, int height);
-
-@Native<UnsignedLong Function(SurfaceHandle)>(symbol: 'surface_getThreadId', isLeaf: true)
-external int surfaceGetThreadId(SurfaceHandle handle);
-
-@Native<Int Function(SurfaceHandle)>(symbol: 'surface_getGlContext', isLeaf: true)
-external int surfaceGetGlContext(SurfaceHandle handle);
-
-@Native<Int32 Function(SurfaceHandle)>(symbol: 'surface_triggerContextLoss', isLeaf: true)
-external CallbackId surfaceTriggerContextLoss(SurfaceHandle handle);
-
-@Native<Void Function(SurfaceHandle, OnRenderCallbackHandle)>(
-  symbol: 'surface_setCallbackHandler',
-  isLeaf: true,
-)
-external void surfaceSetCallbackHandler(SurfaceHandle surface, OnRenderCallbackHandle callback);
-
 @Native<Void Function(SurfaceHandle)>(symbol: 'surface_destroy', isLeaf: true)
 external void surfaceDestroy(SurfaceHandle surface);
+
+/// 大きさを変える。成功すれば true。
+@Native<Bool Function(SurfaceHandle, Int, Int)>(symbol: 'surface_setSize', isLeaf: true)
+external bool surfaceSetSize(SurfaceHandle surface, int width, int height);
 
 @Native<Void Function(SurfaceHandle, Int)>(
   symbol: 'surface_setResourceCacheLimitBytes',
@@ -61,18 +32,35 @@ external void surfaceDestroy(SurfaceHandle surface);
 )
 external void surfaceSetResourceCacheLimitBytes(SurfaceHandle surface, int bytes);
 
-@Native<Int32 Function(SurfaceHandle, Pointer<PictureHandle>, Int)>(
+/// [pictures] を順に重ねて描き、結果をピクセル列に残す。描けたら true
+/// （大きさが 0 のときは false）。
+@Native<Bool Function(SurfaceHandle, Pointer<PictureHandle>, Int)>(
   symbol: 'surface_renderPictures',
   isLeaf: true,
 )
-external CallbackId surfaceRenderPictures(
+external bool surfaceRenderPictures(
   SurfaceHandle surface,
-  Pointer<PictureHandle> picture,
+  Pointer<PictureHandle> pictures,
   int count,
 );
 
-@Native<Int32 Function(SurfaceHandle, ImageHandle, Int)>(
+/// [image] を [format]（ui.ImageByteFormat の index）で書き出した SkData を返す。
+/// 失敗すれば nullptr。受け取った側が skDataDispose で手放す。
+@Native<SkDataHandle Function(SurfaceHandle, ImageHandle, Int)>(
   symbol: 'surface_rasterizeImage',
   isLeaf: true,
 )
-external CallbackId surfaceRasterizeImage(SurfaceHandle handle, ImageHandle image, int format);
+external SkDataHandle surfaceRasterizeImage(SurfaceHandle handle, ImageHandle image, int format);
+
+/// 描画先のピクセル列の先頭。大きさが 0 なら nullptr。
+@Native<Pointer<Uint8> Function(SurfaceHandle)>(symbol: 'surface_getPixels', isLeaf: true)
+external Pointer<Uint8> surfaceGetPixels(SurfaceHandle surface);
+
+@Native<Int Function(SurfaceHandle)>(symbol: 'surface_getWidth', isLeaf: true)
+external int surfaceGetWidth(SurfaceHandle surface);
+
+@Native<Int Function(SurfaceHandle)>(symbol: 'surface_getHeight', isLeaf: true)
+external int surfaceGetHeight(SurfaceHandle surface);
+
+@Native<Size Function(SurfaceHandle)>(symbol: 'surface_getRowBytes', isLeaf: true)
+external int surfaceGetRowBytes(SurfaceHandle surface);
