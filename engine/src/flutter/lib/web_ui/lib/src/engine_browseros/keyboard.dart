@@ -17,6 +17,14 @@
 //
 // 文字はキーの番号から作らない。打った文字は `key` に添えられた文字か `text` の行で届く
 // （→ packages/browser-os の windowserver/protocol.ts）。
+//
+// **⌘ を Ctrl にする（xkb の `altwin:ctrl_win`）。** 環境変数 XKB_DEFAULT_OPTIONS（libxkbcommon が既定の
+// 配列の選択肢として読むもの）に `altwin:ctrl_win` があれば、⌘（KEY_LEFTMETA・KEY_RIGHTMETA）の keysym を
+// Control_L・Control_R にし、修飾キーの印も Control にする。X/Wayland の Linux でこの選択肢を入れたときと同じで、
+// 変わるのは keysym（logical と GDK の印）だけ、キーの位置（physical・scanCode）は ⌘ のまま。アプリは Linux として
+// 動くのでフレームワークの編集・選択のショートカットは Ctrl で引くが、Mac のホストから打つ人は ⌘C・⌘V・⌘A・⌘Z と
+// 打つ。Ctrl はそのまま Ctrl なので、どちらで打っても効く（browser-egui の ⌘ も Ctrl も command にする決まりと同じ）。
+// 入れるのは Mac のホストで起こすとき（→ packages/browser-flutter の flutter-process.ts）。
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -145,6 +153,18 @@ int _toLower(int keyval) {
   return keyval;
 }
 
+/// XKB_DEFAULT_OPTIONS（`,` 区切り）に `altwin:ctrl_win` があるか。あれば ⌘ を Ctrl にする。
+bool _commandIsControlFromEnvironment() {
+  final String options = getEnvironmentVariable('XKB_DEFAULT_OPTIONS') ?? '';
+  return options.split(',').map((String option) => option.trim()).contains('altwin:ctrl_win');
+}
+
+/// ⌘（evdev の番号）を Ctrl にしたときの keyval（`altwin:ctrl_win` の Control_L・Control_R）。
+const Map<int, int> _commandAsControlKeyval = <int, int>{
+  125: 0xffe3, // Control_L
+  126: 0xffe4, // Control_R
+};
+
 /// 修飾キー（evdev の番号）と、その GDK の印。
 const Map<int, int> _modifierMasks = <int, int>{
   42: _gdkShiftMask,
@@ -199,9 +219,14 @@ class GtkKeyEvent {
 
 /// 打鍵を Flutter へ渡す係。上流の Linux の FlKeyboardManager にあたる。
 class BrowserOSKeyboard {
-  BrowserOSKeyboard({required this.textInput});
+  BrowserOSKeyboard({required this.textInput, bool? commandIsControl})
+    : commandIsControl = commandIsControl ?? _commandIsControlFromEnvironment();
 
   final TextInputHandler textInput;
+
+  /// ⌘ を Ctrl にするか（XKB_DEFAULT_OPTIONS の `altwin:ctrl_win`）
+  final bool commandIsControl;
+
   final Stopwatch _clock = Stopwatch()..start();
 
   /// 押されているキー（physical → logical）。上流の pressing_records。
@@ -220,10 +245,13 @@ class BrowserOSKeyboard {
   /// `flutter/keyboard` の `getKeyboardState` の答え（押されているキーの physical → logical）
   Map<int, int> get pressedKeys => Map<int, int>.of(_pressing);
 
+  /// 修飾キーの GDK の印。修飾キーでなければ null
+  int? _maskOf(int code) => commandIsControl && _commandAsControlKeyval.containsKey(code) ? _gdkControlMask : _modifierMasks[code];
+
   int get _state {
     var state = 0;
     for (final int code in _modifiers) {
-      state |= _modifierMasks[code] ?? 0;
+      state |= _maskOf(code) ?? 0;
     }
     if (_capsLock) {
       state |= _gdkLockMask;
@@ -232,7 +260,7 @@ class BrowserOSKeyboard {
   }
 
   int _keyvalOf(WindowKey key) {
-    final int? special = _evdevToKeyval[key.code];
+    final int? special = (commandIsControl ? _commandAsControlKeyval[key.code] : null) ?? _evdevToKeyval[key.code];
     if (special != null) {
       return special;
     }
@@ -259,7 +287,7 @@ class BrowserOSKeyboard {
     } else {
       _keyvals.remove(key.code);
     }
-    if (_modifierMasks.containsKey(key.code)) {
+    if (_maskOf(key.code) != null) {
       if (isDown) {
         _modifiers.add(key.code);
       } else {

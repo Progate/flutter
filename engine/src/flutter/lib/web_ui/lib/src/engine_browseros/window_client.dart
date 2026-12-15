@@ -27,6 +27,9 @@
 //   clipboard-set <id> <text>        貼り付け板に置く
 //   clipboard-get <id>               貼り付け板をください
 //   ◀ clipboard <id> <text>          その返事
+//   pick-files <id> =<accept> 0|1    ファイルを選ばせてほしい（accept は <input type=file> と同じ書き方）
+//   ◀ picked-files <id> <json>       選ばれたファイル（[{name, mime, path}]。取り消しは []）→ file_selector.dart
+//   ◀ motion <id> <x> <y> <z> <rx> <ry> <rz>   傾きの装置の値（µ 単位）→ sensors.dart
 
 import 'dart:async';
 import 'dart:convert';
@@ -92,6 +95,9 @@ class WindowClient implements FramePresenter, TextCursorSink {
 
   /// `clipboard-get` の返事を待っている頼み（返事は頼んだ順に必ず 1 通来る）
   final List<Completer<String>> _clipboardRequests = <Completer<String>>[];
+
+  /// `pick-files` の返事を待っている頼み（返事は頼んだ順に必ず 1 通来る）
+  final List<Completer<List<PickedFile>>> _pickRequests = <Completer<List<PickedFile>>>[];
 
   /// 最後に言ったカーソルの形
   String _cursorShape = 'default';
@@ -337,6 +343,23 @@ class WindowClient implements FramePresenter, TextCursorSink {
         if (number(1) == _id && _clipboardRequests.isNotEmpty) {
           _clipboardRequests.removeAt(0).complete(fields.length > 2 ? _decodeText(fields[2]) : '');
         }
+      case 'picked-files':
+        if (number(1) == _id && _pickRequests.isNotEmpty) {
+          _pickRequests.removeAt(0).complete(PickedFile.parseList(fields.length > 2 ? _decodeText(fields[2]) : '[]'));
+        }
+      case 'motion':
+        if (number(1) == _id && fields.length >= 8) {
+          EnginePlatformDispatcher.instance.sensors.handleMotion(
+            MotionSample(
+              x: number(2) / 1e6,
+              y: number(3) / 1e6,
+              z: number(4) / 1e6,
+              rx: number(5) / 1e6,
+              ry: number(6) / 1e6,
+              rz: number(7) / 1e6,
+            ),
+          );
+        }
       case 'close':
         if (number(1) == _id) {
           _close();
@@ -361,6 +384,15 @@ class WindowClient implements FramePresenter, TextCursorSink {
     final completer = Completer<String>();
     _clipboardRequests.add(completer);
     _send('clipboard-get $_id');
+    return completer.future;
+  }
+
+  /// ファイルを選ばせる（xdg-desktop-portal の FileChooser にあたる）。選ぶのは係の先にいる人で、
+  /// 取り消されたら空。[accept] は `<input type=file>` の accept と同じ書き方（`.txt,image/*` など）。
+  Future<List<PickedFile>> pickFiles({required String accept, required bool multiple}) {
+    final completer = Completer<List<PickedFile>>();
+    _pickRequests.add(completer);
+    _send('pick-files $_id =${_encodeText(accept)} ${multiple ? 1 : 0}');
     return completer.future;
   }
 
@@ -499,6 +531,10 @@ class WindowClient implements FramePresenter, TextCursorSink {
       request.complete('');
     }
     _clipboardRequests.clear();
+    for (final Completer<List<PickedFile>> request in _pickRequests) {
+      request.complete(const <PickedFile>[]);
+    }
+    _pickRequests.clear();
     if (identical(windowClient, this)) {
       windowClient = null;
     }

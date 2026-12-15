@@ -16,7 +16,8 @@
 //    flutter/textinput で届ける）。
 //  * プラットフォームのメッセージは、上流の Linux の embedder が受けるもの（flutter/platform の
 //    貼り付け板、flutter/textinput、flutter/mousecursor、flutter/keyboard）と、flutter/assets
-//    （アセットのファイルを読む）・flutter/skia・shared_preferences の保存を受け、それ以外は null を
+//    （アセットのファイルを読む）・flutter/skia・shared_preferences の保存・file_selector のファイルの選択
+//    （→ file_selector.dart）・sensors_plus の加速度と回転速度（→ sensors.dart）を受け、それ以外は null を
 //    返す（フレームワークは MissingPluginException として扱う）。
 
 import 'dart:async';
@@ -96,6 +97,12 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
 
   /// shared_preferences の保存
   late final PreferencesStore preferences = PreferencesStore.fromEnvironment();
+
+  /// ファイルの選択（file_selector）
+  final FileSelectorHandler fileSelector = FileSelectorHandler();
+
+  /// 傾きの装置（sensors_plus）
+  final SensorsHandler sensors = SensorsHandler();
 
   // Views
 
@@ -407,6 +414,16 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
           replyToPlatformMessage(callback, standardCodec.encodeSuccessEnvelope(keyboard.pressedKeys));
           return;
         }
+
+      case FileSelectorHandler.channel:
+        fileSelector.handleMessage(data, callback);
+        return;
+
+      case SensorsHandler.methodChannel:
+      case SensorsHandler.accelerometerChannel:
+      case SensorsHandler.gyroscopeChannel:
+        sensors.handleMessage(name, data, callback);
+        return;
 
       case 'plugins.flutter.io/shared_preferences':
         replyToPlatformMessage(callback, preferences.handleMethodCall(standardCodec.decodeMethodCall(data)));
