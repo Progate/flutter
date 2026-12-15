@@ -11,10 +11,13 @@
 //    [EngineFlutterView.setPhysicalSize] などで入れる。
 //  * フレームは [FrameService]（Timer）で回し、描いた結果は [Renderer] が
 //    [framePresenter] に渡す。
-//  * 入力は窓をつなぐ側が [invokeOnPointerDataPacket]・[invokeOnKeyData] を呼ぶ。
-//  * プラットフォームのメッセージは、flutter/assets（アセットのファイルを読む）と
-//    flutter/skia だけを受け、それ以外は null を返す（フレームワークは
-//    MissingPluginException として扱う）。
+//  * 入力は窓をつなぐ側が [invokeOnPointerDataPacket] を呼び、キーと文字は [keyboard]・
+//    [textInput] に渡す（上流の Linux の embedder と同じく、KeyData・flutter/keyevent・
+//    flutter/textinput で届ける）。
+//  * プラットフォームのメッセージは、上流の Linux の embedder が受けるもの（flutter/platform の
+//    貼り付け板、flutter/textinput、flutter/mousecursor、flutter/keyboard）と、flutter/assets
+//    （アセットのファイルを読む）・flutter/skia・shared_preferences の保存を受け、それ以外は null を
+//    返す（フレームワークは MissingPluginException として扱う）。
 
 import 'dart:async';
 import 'dart:convert';
@@ -84,6 +87,15 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
     initializeEngine();
     return dispatcher;
   }
+
+  /// 文字を打つ係（flutter/textinput）
+  final TextInputHandler textInput = TextInputHandler();
+
+  /// 打鍵を渡す係
+  late final BrowserOSKeyboard keyboard = BrowserOSKeyboard(textInput: textInput);
+
+  /// shared_preferences の保存
+  late final PreferencesStore preferences = PreferencesStore.fromEnvironment();
 
   // Views
 
@@ -373,9 +385,61 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
         replyToPlatformMessage(callback, bytes == null ? null : ByteData.sublistView(bytes));
         return;
 
+      case 'flutter/textinput':
+        replyToPlatformMessage(callback, textInput.handleMethodCall(jsonCodec.decodeMethodCall(data)));
+        return;
+
+      case 'flutter/mousecursor':
+        final MethodCall decoded = standardCodec.decodeMethodCall(data);
+        if (decoded.method == 'activateSystemCursor') {
+          final Object? arguments = decoded.arguments;
+          final String? shape = arguments is Map ? _cursorShapes[arguments['kind']] : null;
+          if (shape != null) {
+            windowClient?.setCursorShape(shape);
+          }
+          replyToPlatformMessage(callback, standardCodec.encodeSuccessEnvelope(null));
+          return;
+        }
+
+      case 'flutter/keyboard':
+        final MethodCall decoded = standardCodec.decodeMethodCall(data);
+        if (decoded.method == 'getKeyboardState') {
+          replyToPlatformMessage(callback, standardCodec.encodeSuccessEnvelope(keyboard.pressedKeys));
+          return;
+        }
+
+      case 'plugins.flutter.io/shared_preferences':
+        replyToPlatformMessage(callback, preferences.handleMethodCall(standardCodec.decodeMethodCall(data)));
+        return;
+
       case 'flutter/platform':
         final MethodCall decoded = jsonCodec.decodeMethodCall(data);
         switch (decoded.method) {
+          case 'Clipboard.setData':
+            final Object? arguments = decoded.arguments;
+            final Object? text = arguments is Map ? arguments['text'] : null;
+            if (text is String) {
+              windowClient?.setClipboard(text);
+            }
+            replyToPlatformMessage(callback, jsonCodec.encodeSuccessEnvelope(null));
+            return;
+          case 'Clipboard.getData':
+            if (decoded.arguments != 'text/plain') {
+              replyToPlatformMessage(
+                callback,
+                jsonCodec.encodeErrorEnvelope(code: 'Unknown Clipboard Format', message: 'BrowserOS clipboard only supports text'),
+              );
+              return;
+            }
+            _readClipboard().then((String text) {
+              callback?.call(jsonCodec.encodeSuccessEnvelope(text.isEmpty ? null : <String, Object?>{'text': text}));
+            });
+            return;
+          case 'Clipboard.hasStrings':
+            _readClipboard().then((String text) {
+              callback?.call(jsonCodec.encodeSuccessEnvelope(<String, Object?>{'value': text.isNotEmpty}));
+            });
+            return;
           case 'SystemChrome.setApplicationSwitcherDescription':
           case 'SystemChrome.setSystemUIOverlayStyle':
           case 'SystemChrome.setPreferredOrientations':
@@ -390,6 +454,48 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
     // そのほかのチャンネルは扱わない。
     replyToPlatformMessage(callback, null);
   }
+
+  /// 窓の貼り付け板の文字。窓が無ければ空。
+  Future<String> _readClipboard() => windowClient?.readClipboard() ?? Future<String>.value('');
+
+  /// フレームワークのカーソルの種類（mouse_cursor.dart の kind）→ windowserver のカーソルの形の名前。
+  /// 上流の Linux の embedder（fl_mouse_cursor_handler.cc）と同じ対応。`none` は windowserver に無いので言わない。
+  static const Map<Object?, String> _cursorShapes = <Object?, String>{
+    'alias': 'alias',
+    'allScroll': 'all-scroll',
+    'basic': 'default',
+    'cell': 'cell',
+    'click': 'pointer',
+    'contextMenu': 'context-menu',
+    'copy': 'copy',
+    'forbidden': 'not-allowed',
+    'grab': 'grab',
+    'grabbing': 'grabbing',
+    'help': 'help',
+    'move': 'move',
+    'noDrop': 'no-drop',
+    'precise': 'crosshair',
+    'progress': 'progress',
+    'text': 'text',
+    'resizeColumn': 'col-resize',
+    'resizeDown': 's-resize',
+    'resizeDownLeft': 'sw-resize',
+    'resizeDownRight': 'se-resize',
+    'resizeLeft': 'w-resize',
+    'resizeLeftRight': 'ew-resize',
+    'resizeRight': 'e-resize',
+    'resizeRow': 'row-resize',
+    'resizeUp': 'n-resize',
+    'resizeUpDown': 'ns-resize',
+    'resizeUpLeft': 'nw-resize',
+    'resizeUpRight': 'ne-resize',
+    'resizeUpLeftDownRight': 'nwse-resize',
+    'resizeUpRightDownLeft': 'nesw-resize',
+    'verticalText': 'vertical-text',
+    'wait': 'wait',
+    'zoomIn': 'zoom-in',
+    'zoomOut': 'zoom-out',
+  };
 
   /// Calls [callback] with [data] on the next event loop turn.
   void replyToPlatformMessage(ui.PlatformMessageResponseCallback? callback, ByteData? data) {

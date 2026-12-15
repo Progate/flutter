@@ -47,6 +47,19 @@ external int libcFseek(Pointer<LibcFile> file, int offset, int whence);
 @Native<Long Function(Pointer<LibcFile>)>(symbol: 'ftell', assetId: 'libc', isLeaf: true)
 external int libcFtell(Pointer<LibcFile> file);
 
+@Native<Size Function(Pointer<Void>, Size, Size, Pointer<LibcFile>)>(
+  symbol: 'fwrite',
+  assetId: 'libc',
+  isLeaf: true,
+)
+external int libcFwrite(Pointer<Void> buffer, int size, int count, Pointer<LibcFile> file);
+
+@Native<Int32 Function(Pointer<Uint8>, Pointer<Uint8>)>(symbol: 'rename', assetId: 'libc', isLeaf: true)
+external int libcRename(Pointer<Uint8> from, Pointer<Uint8> to);
+
+@Native<Int32 Function(Pointer<Uint8>, Uint32)>(symbol: 'mkdir', assetId: 'libc', isLeaf: true)
+external int libcMkdir(Pointer<Uint8> path, int mode);
+
 const int _seekSet = 0;
 const int _seekEnd = 2;
 
@@ -181,4 +194,46 @@ bool fileExists(String path) {
   }
   libcFclose(file);
   return true;
+}
+
+/// [path] のディレクトリを、親から順に作る（`mkdir -p`）。在るものはそのまま。
+void makeDirectories(String path) {
+  final List<String> parts = path.split('/');
+  var current = '';
+  for (final part in parts) {
+    if (part.isEmpty) {
+      continue;
+    }
+    current = '$current/$part';
+    final Pointer<Uint8> nativePath = toNativeUtf8(current);
+    libcMkdir(nativePath, 0x1ed); // 0755
+    libcFree(nativePath.cast<Void>());
+  }
+}
+
+/// [bytes] を [path] のファイルに書く。隣の一時ファイルに書いてから rename で置き換えるので、
+/// 書いている途中で落ちても前の中身が残る。書けなければ false。
+bool writeFileBytes(String path, List<int> bytes) {
+  final temporary = '$path.tmp';
+  final Pointer<Uint8> nativeTemporary = toNativeUtf8(temporary);
+  final Pointer<Uint8> mode = toNativeUtf8('wb');
+  final Pointer<LibcFile> file = libcFopen(nativeTemporary, mode);
+  libcFree(mode.cast<Void>());
+  if (file == nullptr) {
+    libcFree(nativeTemporary.cast<Void>());
+    return false;
+  }
+  var written = 0;
+  if (bytes.isNotEmpty) {
+    final Pointer<Uint8> buffer = libcMalloc(bytes.length).cast<Uint8>();
+    copyToNative(buffer, bytes);
+    written = libcFwrite(buffer.cast<Void>(), 1, bytes.length, file);
+    libcFree(buffer.cast<Void>());
+  }
+  final bool closed = libcFclose(file) == 0;
+  final Pointer<Uint8> nativePath = toNativeUtf8(path);
+  final bool renamed = written == bytes.length && closed && libcRename(nativeTemporary, nativePath) == 0;
+  libcFree(nativeTemporary.cast<Void>());
+  libcFree(nativePath.cast<Void>());
+  return renamed;
 }

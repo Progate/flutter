@@ -17,6 +17,16 @@
 //   ◀ configure <id> <w> <h> …       大きさが変わった
 //   ◀ pointer <id> <phase> <x> <y> [button [rootX rootY]] [touch]
 //   ◀ close <id>                     閉じてほしい
+//   key-symbols                      キーに配列の記号を添えてほしい
+//   ◀ key <id> <state> <code> =<text> =<symbol>   キー（evdev の番号）→ keyboard.dart
+//   ◀ text <id> <text>               確定した文字（IME・キーを伴わない文字）→ text_input.dart
+//   ◀ preedit <id> <text>            変換中の文字
+//   ◀ focus <id> in|out              キーの届け先になった・外れた
+//   cursor <id> [<x> <y> <w> <h>]    文字を打つ場所（IME の候補の窓を置く）
+//   cursor-shape <id> <name>         指の下のカーソルの形
+//   clipboard-set <id> <text>        貼り付け板に置く
+//   clipboard-get <id>               貼り付け板をください
+//   ◀ clipboard <id> <text>          その返事
 
 import 'dart:async';
 import 'dart:convert';
@@ -59,7 +69,7 @@ const int _msgNoSignal = 0x4000;
 const Duration _pollInterval = Duration(milliseconds: 4);
 
 /// 窓 1 つ。[FramePresenter] として描いた結果を窓の画素ファイルへ書く。
-class WindowClient implements FramePresenter {
+class WindowClient implements FramePresenter, TextCursorSink {
   WindowClient._(this._socket);
 
   final int _socket;
@@ -76,6 +86,15 @@ class WindowClient implements FramePresenter {
   int _pixelFd = -1;
   Pointer<LibcFile> _pixelFile = nullptr;
   bool _pointerDown = false;
+
+  /// 打鍵・文字を、届いた順に 1 つずつ渡す（打鍵はフレームワークの返事を待ってから次へ進む）
+  Future<void> _input = Future<void>.value();
+
+  /// `clipboard-get` の返事を待っている頼み（返事は頼んだ順に必ず 1 通来る）
+  final List<Completer<String>> _clipboardRequests = <Completer<String>>[];
+
+  /// 最後に言ったカーソルの形
+  String _cursorShape = 'default';
 
   /// 出したフレームの数（試験が数える）。
   int presentedFrameCount = 0;
@@ -110,6 +129,8 @@ class WindowClient implements FramePresenter {
     }
     final client = WindowClient._(socket);
     final ui.Size requested = _requestedSize();
+    // キーにホストの配列の記号を添えてもらう（JIS の `:` のキーなどを記号で見分ける）
+    client._send('key-symbols');
     client._send('surface ${requested.width.round()} ${requested.height.round()}');
     // 係の返事（surface）までは待つ。窓が無いまま最初のフレームを描いても出す先が無い。
     while (client._id == 0) {
@@ -165,6 +186,33 @@ class WindowClient implements FramePresenter {
       }
     }
     return buffer.toString();
+  }
+
+  /// 係の `%XX` の書き方を戻す。
+  static String _decodeText(String text) {
+    final bytes = <int>[];
+    for (var index = 0; index < text.length; index++) {
+      final int unit = text.codeUnitAt(index);
+      if (unit == 0x25 && index + 2 < text.length) {
+        final int? value = int.tryParse(text.substring(index + 1, index + 3), radix: 16);
+        if (value != null) {
+          bytes.add(value);
+          index += 2;
+          continue;
+        }
+      }
+      bytes.add(unit);
+    }
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  /// `=` を前に付けた欄（`key-symbols` の後の `key` の文字と記号）。空なら null。
+  static String? _decodeField(String? field) {
+    if (field == null) {
+      return null;
+    }
+    final String text = _decodeText(field.startsWith('=') ? field.substring(1) : field);
+    return text.isEmpty ? null : text;
   }
 
   /// 環境変数 FLUTTER_WINDOW_DEBUG があれば、係と交わした行を書く。
@@ -260,12 +308,74 @@ class WindowClient implements FramePresenter {
         if (number(1) == _id && fields.length >= 6) {
           _handleScroll(decimal(2), decimal(3), decimal(4), decimal(5));
         }
+      case 'key':
+        if (number(1) == _id && fields.length >= 4) {
+          final bool withSymbol = fields.length >= 6;
+          final key = WindowKey(
+            state: fields[2],
+            code: number(3),
+            text: withSymbol ? _decodeField(fields[4]) : (fields.length > 4 ? _decodeField(fields[4]) : null),
+            symbol: withSymbol ? _decodeField(fields[5]) : null,
+          );
+          _enqueueInput(() => EnginePlatformDispatcher.instance.keyboard.handleKey(key));
+        }
+      case 'text':
+        if (number(1) == _id) {
+          final String text = fields.length > 2 ? _decodeText(fields[2]) : '';
+          _enqueueInput(() async => EnginePlatformDispatcher.instance.textInput.commit(text));
+        }
+      case 'preedit':
+        if (number(1) == _id) {
+          final String text = fields.length > 2 ? _decodeText(fields[2]) : '';
+          _enqueueInput(() async => EnginePlatformDispatcher.instance.textInput.preedit(text));
+        }
+      case 'focus':
+        if (number(1) == _id && fields.length > 2 && fields[2] == 'out') {
+          _enqueueInput(() async => EnginePlatformDispatcher.instance.keyboard.releaseAll());
+        }
+      case 'clipboard':
+        if (number(1) == _id && _clipboardRequests.isNotEmpty) {
+          _clipboardRequests.removeAt(0).complete(fields.length > 2 ? _decodeText(fields[2]) : '');
+        }
       case 'close':
         if (number(1) == _id) {
           _close();
           _libcExit(0);
         }
     }
+  }
+
+  void _enqueueInput(Future<void> Function() action) {
+    _input = _input.then((_) => action()).catchError((Object error, StackTrace stack) {
+      printWarning('windowserver: input failed: $error\n$stack');
+    });
+  }
+
+  /// 貼り付け板に文字を置く（Clipboard.setData）。
+  void setClipboard(String text) {
+    _send('clipboard-set $_id ${_encodeText(text)}');
+  }
+
+  /// 貼り付け板の文字を読む（Clipboard.getData）。係は焦点の無い窓には空で答える。
+  Future<String> readClipboard() {
+    final completer = Completer<String>();
+    _clipboardRequests.add(completer);
+    _send('clipboard-get $_id');
+    return completer.future;
+  }
+
+  /// 指の下のカーソルの形（CSS の `cursor` の名前）。変わったときだけ言う。
+  void setCursorShape(String shape) {
+    if (shape == _cursorShape) {
+      return;
+    }
+    _cursorShape = shape;
+    _send('cursor-shape $_id $shape');
+  }
+
+  @override
+  void setTextCursor(TextCursorRect? rect) {
+    _send(rect == null ? 'cursor $_id' : 'cursor $_id ${rect.x} ${rect.y} ${rect.width} ${rect.height}');
   }
 
   void _openPixels(String path) {
@@ -385,6 +495,13 @@ class WindowClient implements FramePresenter {
   void _close() {
     _poll?.cancel();
     _poll = null;
+    for (final Completer<String> request in _clipboardRequests) {
+      request.complete('');
+    }
+    _clipboardRequests.clear();
+    if (identical(windowClient, this)) {
+      windowClient = null;
+    }
     if (_pixelFile != nullptr) {
       libcFclose(_pixelFile);
       _pixelFile = nullptr;
@@ -393,10 +510,15 @@ class WindowClient implements FramePresenter {
   }
 }
 
+/// 開いている窓。係がいなければ null。
+WindowClient? windowClient;
+
 /// 窓を開いて [framePresenter] にする。係がいなければ何もしない（描いた結果は捨てる）。
 void connectWindow() {
   final WindowClient? client = WindowClient.connect();
   if (client != null) {
     framePresenter = client;
+    windowClient = client;
+    EnginePlatformDispatcher.instance.textInput.cursorSink = client;
   }
 }

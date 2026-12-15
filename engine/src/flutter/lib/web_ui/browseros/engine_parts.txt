@@ -35,13 +35,16 @@ engine_browseros/frame_service.dart
 engine_browseros/frame_timing_recorder.dart
 engine_browseros/image.dart
 engine_browseros/initialization.dart
+engine_browseros/keyboard.dart
 engine_browseros/libc.dart
 engine_browseros/native_memory.dart
 engine_browseros/platform_dispatcher.dart
 engine_browseros/platform_views.dart
+engine_browseros/preferences.dart
 engine_browseros/profiler.dart
 engine_browseros/renderer.dart
 engine_browseros/semantics.dart
+engine_browseros/text_input.dart
 engine_browseros/util.dart
 engine_browseros/window.dart
 engine_browseros/window_client.dart
