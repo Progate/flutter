@@ -19,7 +19,10 @@ import 'dart:ui' show Display, FlutterView;
 import 'package:flutter/foundation.dart';
 
 import '../foundation/_features.dart';
-import '_window_io.dart' if (dart.library.js_interop) '_window_web.dart' as window_impl;
+// dart:io が無いところ（ウェブと、dart2wasm の standalone で組む BrowserOS）では、
+// 複数の窓を持たないほうを使う。_window_io.dart は Linux・macOS・Windows の
+// ネイティブの関数を dart:ffi で呼ぶ（構造体を値で返すものがあり、dart2wasm では組めない）。
+import '_window_web.dart' if (dart.library.io) '_window_io.dart' as window_impl;
 import '_window_positioner.dart';
 import 'basic.dart';
 import 'binding.dart';
