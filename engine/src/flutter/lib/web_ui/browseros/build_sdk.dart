@@ -111,6 +111,11 @@ void main(List<String> args) {
     ],
   );
 
+  // dart:io: wasm の io_patch.dart は Platform のどれも投げる。BrowserOS は Linux なので、OS の名前など
+  // 決まった答えのあるものだけ答える（package:flutter の defaultTargetPlatform が Platform.isLinux を見る）。
+  final String sdkLib = Directory('$dartSdk/lib').absolute.path;
+  _write('$out/lib/io/io_patch.dart', _rewriteIoPatch(File('$sdkLib/_internal/wasm/common/io_patch.dart').readAsStringSync()));
+
   // libraries.json: dart-sdk の wasm_standalone を土台に、dart:ui などを足す。
   final String sdkLibraries = File('$dartSdk/lib/libraries.json').absolute.path;
   final spec = <String, Object?>{
@@ -123,6 +128,11 @@ void main(List<String> args) {
         'ui': <String, Object?>{'uri': 'lib/ui/ui.dart'},
         '_engine': <String, Object?>{'uri': 'lib/_engine/engine.dart'},
         '_skwasm_impl': <String, Object?>{'uri': 'lib/_skwasm_impl/skwasm_impl.dart'},
+        'io': <String, Object?>{
+          'uri': '$sdkLib/io/io.dart',
+          'patches': 'lib/io/io_patch.dart',
+          'support_conditional_import': false,
+        },
       },
     },
   };
@@ -155,7 +165,39 @@ String _rewriteUi(String source) => _stripMeta(source)
     .replaceAll(
       RegExp(r"import\s*'src/engine.dart'\s*as\s+engine;"),
       "import 'dart:_engine' as engine;",
+    )
+    // BrowserOS のアプリはプロセスの root isolate で走る（ウェブと違い、フレームワークは kIsWeb が
+    // false の道を通り、RootIsolateToken.instance で root isolate かどうかを見る）。
+    .replaceAll(
+      "throw UnsupportedError('Root isolate not identifiable on web.');",
+      'return _rootIsolateToken;',
+    )
+    .replaceAll(
+      'class RootIsolateToken {',
+      'final RootIsolateToken _rootIsolateToken = RootIsolateToken();\n\nclass RootIsolateToken {',
     );
+
+/// wasm の dart:io の `_Platform` のうち、BrowserOS で決まった答えのあるものを答える形に書き換える。
+String _rewriteIoPatch(String source) {
+  const answers = <String, String>{
+    'Platform._numberOfProcessors': 'return 1;',
+    'Platform._pathSeparator': "return '/';",
+    'Platform._operatingSystem': "return 'linux';",
+    'Platform._operatingSystemVersion': "return 'BrowserOS';",
+    'Platform._executableArguments': 'return <String>[];',
+    'Platform._environment': 'return <String, String>{};',
+    'Platform._localeName': "return 'en_US';",
+  };
+  for (final MapEntry<String, String> answer in answers.entries) {
+    final thrown = 'throw UnsupportedError("${answer.key}");';
+    if (!source.contains(thrown)) {
+      stderr.writeln('io_patch.dart: ${answer.key} not found');
+      exit(1);
+    }
+    source = source.replaceFirst(thrown, answer.value);
+  }
+  return source;
+}
 
 String _rewritePart(String source, String libraryName) {
   source = _stripMeta(source);
