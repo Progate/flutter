@@ -16,9 +16,9 @@
 //    flutter/textinput で届ける）。
 //  * プラットフォームのメッセージは、上流の Linux の embedder が受けるもの（flutter/platform の
 //    貼り付け板、flutter/textinput、flutter/mousecursor、flutter/keyboard）と、flutter/assets
-//    （アセットのファイルを読む）・flutter/skia・shared_preferences の保存・file_selector のファイルの選択
-//    （→ file_selector.dart）・sensors_plus の加速度と回転速度（→ sensors.dart）を受け、それ以外は null を
-//    返す（フレームワークは MissingPluginException として扱う）。
+//    （アセットのファイルを読む）・flutter/skia・shared_preferences の保存・path_provider の置き場
+//    （→ path_provider.dart）・file_selector のファイルの選択（→ file_selector.dart）・sensors_plus の加速度と
+//    回転速度（→ sensors.dart）を受け、それ以外は null を返す（フレームワークは MissingPluginException として扱う）。
 
 import 'dart:async';
 import 'dart:convert';
@@ -100,6 +100,9 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
 
   /// ファイルの選択（file_selector）
   final FileSelectorHandler fileSelector = FileSelectorHandler();
+
+  /// アプリの置き場（path_provider）
+  final PathProviderHandler pathProvider = PathProviderHandler();
 
   /// 傾きの装置（sensors_plus）
   final SensorsHandler sensors = SensorsHandler();
@@ -423,6 +426,10 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
       case SensorsHandler.accelerometerChannel:
       case SensorsHandler.gyroscopeChannel:
         sensors.handleMessage(name, data, callback);
+        return;
+
+      case PathProviderHandler.channel:
+        replyToPlatformMessage(callback, pathProvider.handleMethodCall(standardCodec.decodeMethodCall(data)));
         return;
 
       case 'plugins.flutter.io/shared_preferences':

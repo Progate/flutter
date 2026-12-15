@@ -40,6 +40,7 @@ engine_browseros/keyboard.dart
 engine_browseros/libc.dart
 engine_browseros/native_memory.dart
 engine_browseros/platform_dispatcher.dart
+engine_browseros/path_provider.dart
 engine_browseros/platform_views.dart
 engine_browseros/preferences.dart
 engine_browseros/profiler.dart
