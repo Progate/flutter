@@ -41,6 +41,15 @@ external int libcFread(Pointer<Void> buffer, int size, int count, Pointer<LibcFi
 @Native<Int32 Function(Pointer<LibcFile>)>(symbol: 'fclose', assetId: 'libc', isLeaf: true)
 external int libcFclose(Pointer<LibcFile> file);
 
+@Native<Int32 Function(Pointer<LibcFile>, Long, Int32)>(symbol: 'fseek', assetId: 'libc', isLeaf: true)
+external int libcFseek(Pointer<LibcFile> file, int offset, int whence);
+
+@Native<Long Function(Pointer<LibcFile>)>(symbol: 'ftell', assetId: 'libc', isLeaf: true)
+external int libcFtell(Pointer<LibcFile> file);
+
+const int _seekSet = 0;
+const int _seekEnd = 2;
+
 /// [bytes] を [destination] から始まる線形メモリーに写す。
 ///
 /// dart2wasm の Dart の型付きの並び（[Uint8List] など）は GC の配列で、線形メモリーを指す
@@ -120,4 +129,56 @@ Uint8List? readFileBytes(String path) {
     libcFclose(file);
   }
   return builder.takeBytes();
+}
+
+/// [path] のファイルを丸ごと、[allocate] が返す線形メモリーの領域へ読む。読んだ大きさを返し、
+/// 開けなければ null。
+///
+/// フォントや画像のように、読んだものをそのままエンジン（libskwasm.so）へ渡すときに使う。
+/// Dart の並びを経ないので、1 バイトずつの写し（[copyFromNative]・[copyToNative]）が要らない。
+int? readFileInto(String path, Pointer<Uint8> Function(int size) allocate) {
+  final Pointer<Uint8> nativePath = toNativeUtf8(path);
+  final Pointer<Uint8> mode = toNativeUtf8('rb');
+  final Pointer<LibcFile> file = libcFopen(nativePath, mode);
+  libcFree(nativePath.cast<Void>());
+  libcFree(mode.cast<Void>());
+  if (file == nullptr) {
+    return null;
+  }
+  try {
+    if (libcFseek(file, 0, _seekEnd) != 0) {
+      return null;
+    }
+    final int size = libcFtell(file);
+    if (size < 0 || libcFseek(file, 0, _seekSet) != 0) {
+      return null;
+    }
+    final Pointer<Uint8> destination = allocate(size);
+    var offset = 0;
+    while (offset < size) {
+      final int read = libcFread((destination + offset).cast<Void>(), 1, size - offset, file);
+      if (read <= 0) {
+        break;
+      }
+      offset += read;
+    }
+    return offset;
+  } finally {
+    libcFclose(file);
+  }
+}
+
+
+/// [path] のファイルが読めるか。
+bool fileExists(String path) {
+  final Pointer<Uint8> nativePath = toNativeUtf8(path);
+  final Pointer<Uint8> mode = toNativeUtf8('rb');
+  final Pointer<LibcFile> file = libcFopen(nativePath, mode);
+  libcFree(nativePath.cast<Void>());
+  libcFree(mode.cast<Void>());
+  if (file == nullptr) {
+    return false;
+  }
+  libcFclose(file);
+  return true;
 }

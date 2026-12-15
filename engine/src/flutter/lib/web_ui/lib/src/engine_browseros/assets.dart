@@ -66,11 +66,23 @@ String? findFallbackFontFile() {
     '/usr/share/fonts/TTF/Roboto-Regular.ttf',
   ];
   for (final candidate in candidates) {
-    if (readFileBytes(candidate) != null) {
+    if (fileExists(candidate)) {
       return candidate;
     }
   }
   return null;
+}
+
+/// アプリのフォントに無い字（日本語など）を描くために、OS に置いたフォントのうち在るものを
+/// `(ファミリーの名前, ファイル)` で返す。置き場は Debian の fonts-noto-cjk と同じ。
+List<(String, String)> findSystemFallbackFonts() {
+  const candidates = <(String, String)>[
+    ('Noto Sans JP', '/usr/share/fonts/opentype/noto/NotoSansJP-Regular.otf'),
+  ];
+  return <(String, String)>[
+    for (final (String, String) candidate in candidates)
+      if (fileExists(candidate.$2)) candidate,
+  ];
 }
 
 /// FontManifest.json を読む。無ければ空。

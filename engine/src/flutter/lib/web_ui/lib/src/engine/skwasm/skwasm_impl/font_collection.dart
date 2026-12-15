@@ -19,8 +19,12 @@ class SkwasmTypeface extends SkwasmObjectWrapper<RawTypeface> {
 
 class SkwasmFontCollection implements FlutterFontCollection {
   SkwasmFontCollection() {
-    setDefaultFontFamilies(<String>['Roboto']);
+    setDefaultFontFamilies(_defaultFontFamilies);
   }
+
+  /// 字が無いときに順に探すファミリー。先頭は Android と同じ Roboto で、OS のフォント
+  /// （→ [findSystemFallbackFonts]）が読めたらその後ろに足す。
+  final List<String> _defaultFontFamilies = <String>['Roboto'];
 
   // Most of the time, when an object deals with native handles to skwasm objects,
   // we register it with a finalization registry so that it can clean up the handle
@@ -68,6 +72,19 @@ class SkwasmFontCollection implements FlutterFontCollection {
       }
     }
 
+    // アプリのフォントに無い字（日本語など）は、ウェブ版のようにネットから取らず、OS に置いた
+    // フォントで描く。ファミリーを既定の並びに足しておくと、Skia の段落が字ごとに順に探す。
+    for (final (String family, String path) in findSystemFallbackFonts()) {
+      if (manifest.families.any((FontFamily existing) => existing.name == family)) {
+        continue;
+      }
+      manifest.families.add(FontFamily(family, <FontAsset>[FontAsset(path, <String, String>{})]));
+      if (!_defaultFontFamilies.contains(family)) {
+        _defaultFontFamilies.add(family);
+      }
+    }
+    setDefaultFontFamilies(_defaultFontFamilies);
+
     final loadedFonts = <String>[];
     for (final FontFamily family in manifest.families) {
       for (final FontAsset fontAsset in family.fontAssets) {
@@ -88,17 +105,25 @@ class SkwasmFontCollection implements FlutterFontCollection {
   }
 
   Future<FontLoadError?> _downloadFontAsset(FontAsset asset, String family) async {
-    final Uint8List? bytes;
+    final String path = assetManager.getAssetPath(asset.asset);
+    // ファイルを SkData の領域へ直に読む（Dart の並びを経ると 1 バイトずつ 2 度写すことになる）
+    SkDataHandle fontData = nullptr;
+    final int? size;
     try {
-      bytes = assetManager.readBytes(asset.asset);
+      size = readFileInto(path, (int size) {
+        fontData = skDataCreate(size);
+        return skDataGetPointer(fontData).cast<Uint8>();
+      });
     } catch (error) {
-      return FontDownloadError(assetManager.getAssetPath(asset.asset), error);
+      if (fontData != nullptr) {
+        skDataDispose(fontData);
+      }
+      return FontDownloadError(path, error);
     }
-    if (bytes == null) {
-      return FontNotFoundError(assetManager.getAssetPath(asset.asset));
+    if (size == null) {
+      return FontNotFoundError(path);
     }
 
-    final SkDataHandle fontData = _skDataFromBytes(bytes);
     final bool success = _registerTypeface(family, fontData);
     skDataDispose(fontData);
 
