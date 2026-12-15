@@ -77,7 +77,7 @@ class SkwasmSurface implements Surface {
     }
     final int byteCount = skDataGetSize(dataHandle);
     final Pointer<Uint8> dataPointer = skDataGetConstPointer(dataHandle).cast<Uint8>();
-    final output = Uint8List.fromList(dataPointer.asTypedList(byteCount));
+    final Uint8List output = copyFromNative(dataPointer, byteCount);
     skDataDispose(dataHandle);
 
     if (format == ui.ImageByteFormat.rawStraightRgba) {

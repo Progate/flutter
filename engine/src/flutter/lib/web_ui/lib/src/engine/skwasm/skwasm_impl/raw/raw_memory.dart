@@ -41,7 +41,7 @@ external void heapFree(Pointer<Void> ptr);
 
 /// [bytes] を [destination] から始まる線形メモリーに写す。
 void copyBytesToNative(Pointer<Uint8> destination, Uint8List bytes) {
-  destination.asTypedList(bytes.length).setAll(0, bytes);
+  copyToNative(destination, bytes);
 }
 
 class StackScope {

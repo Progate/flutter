@@ -41,14 +41,33 @@ external int libcFread(Pointer<Void> buffer, int size, int count, Pointer<LibcFi
 @Native<Int32 Function(Pointer<LibcFile>)>(symbol: 'fclose', assetId: 'libc', isLeaf: true)
 external int libcFclose(Pointer<LibcFile> file);
 
+/// [bytes] を [destination] から始まる線形メモリーに写す。
+///
+/// dart2wasm の Dart の型付きの並び（[Uint8List] など）は GC の配列で、線形メモリーを指す
+/// 並び（`Pointer.asTypedList`）は作れないので、1 つずつ写す（load・store の命令になる）。
+void copyToNative(Pointer<Uint8> destination, List<int> bytes, [int start = 0, int? end]) {
+  final int stop = end ?? bytes.length;
+  for (var index = start; index < stop; index++) {
+    destination[index - start] = bytes[index];
+  }
+}
+
+/// [source] から [length] バイトを写した [Uint8List]。
+Uint8List copyFromNative(Pointer<Uint8> source, int length) {
+  final result = Uint8List(length);
+  for (var index = 0; index < length; index++) {
+    result[index] = source[index];
+  }
+  return result;
+}
+
 /// [string] を NUL で終わる UTF-8 にして libc の malloc の領域に置く。
 /// 使い終わったら [libcFree] で手放す。
 Pointer<Uint8> toNativeUtf8(String string) {
   final Uint8List encoded = utf8.encode(string);
   final Pointer<Uint8> pointer = libcMalloc(encoded.length + 1).cast<Uint8>();
-  final Uint8List view = pointer.asTypedList(encoded.length + 1);
-  view.setAll(0, encoded);
-  view[encoded.length] = 0;
+  copyToNative(pointer, encoded);
+  pointer[encoded.length] = 0;
   return pointer;
 }
 
@@ -58,7 +77,7 @@ String fromNativeUtf8(Pointer<Uint8> pointer) {
   while (pointer[length] != 0) {
     length++;
   }
-  return utf8.decode(pointer.asTypedList(length));
+  return utf8.decode(copyFromNative(pointer, length));
 }
 
 /// 環境変数 [name] の値。無ければ null。
@@ -91,7 +110,7 @@ Uint8List? readFileBytes(String path) {
       if (read <= 0) {
         break;
       }
-      builder.add(Uint8List.fromList(chunk.asTypedList(read)));
+      builder.add(copyFromNative(chunk, read));
       if (read < chunkSize) {
         break;
       }

@@ -32,8 +32,8 @@ class RenderedPixels {
   final int height;
   final int rowBytes;
 
-  /// ピクセル列を Dart の [Uint8List] として見る（写さない）。
-  Uint8List asTypedList() => pixels.asTypedList(rowBytes * height);
+  /// ピクセル列を Dart の [Uint8List] に写す。
+  Uint8List toBytes() => copyFromNative(pixels, rowBytes * height);
 }
 
 /// 描画先。
