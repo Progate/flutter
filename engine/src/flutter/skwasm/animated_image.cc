@@ -8,12 +8,12 @@
 #include "flutter/display_list/image/dl_image_skia.h"
 #include "flutter/skwasm/export.h"
 #include "flutter/skwasm/live_objects.h"
-#include "flutter/skwasm/skwasm_support.h"
 #include "third_party/skia/include/android/SkAnimatedImage.h"
 #include "third_party/skia/include/codec/SkAndroidCodec.h"
 #include "third_party/skia/include/codec/SkCodec.h"
 #include "third_party/skia/include/codec/SkGifDecoder.h"
 #include "third_party/skia/include/codec/SkWebpDecoder.h"
+#include "third_party/skia/include/core/SkPicture.h"
 
 namespace {
 std::unique_ptr<SkCodec> getCodecForData(SkData* data) {

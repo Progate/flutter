@@ -5,7 +5,6 @@
 #include <cstdio>
 
 #include "flutter/skwasm/export.h"
-#include "flutter/skwasm/skwasm_support.h"
 #include "third_party/skia/include/core/SkData.h"
 
 SKWASM_EXPORT void* animatedImage_create(SkData* data,
