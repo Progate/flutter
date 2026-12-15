@@ -1,0 +1,104 @@
+// Copyright 2013 The Flutter Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// BrowserOS の libc（musl の libc.so）の関数。
+//
+// dart2wasm は `@Native(assetId: 'libc')` を wasm の import `libc.<symbol>` にする。
+// 線形メモリーは import の ffi.memory で、libc.so・libskwasm.so と共有する。
+// 可変長引数の関数（open など）は wasm での型が合わせにくいので使わず、
+// stdio（fopen・fread）で読む。
+
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:typed_data';
+
+final class LibcFile extends Opaque {}
+
+@Native<Pointer<Void> Function(Size)>(symbol: 'malloc', assetId: 'libc', isLeaf: true)
+external Pointer<Void> libcMalloc(int size);
+
+@Native<Void Function(Pointer<Void>)>(symbol: 'free', assetId: 'libc', isLeaf: true)
+external void libcFree(Pointer<Void> pointer);
+
+@Native<Pointer<Uint8> Function(Pointer<Uint8>)>(symbol: 'getenv', assetId: 'libc', isLeaf: true)
+external Pointer<Uint8> libcGetenv(Pointer<Uint8> name);
+
+@Native<Pointer<LibcFile> Function(Pointer<Uint8>, Pointer<Uint8>)>(
+  symbol: 'fopen',
+  assetId: 'libc',
+  isLeaf: true,
+)
+external Pointer<LibcFile> libcFopen(Pointer<Uint8> path, Pointer<Uint8> mode);
+
+@Native<Size Function(Pointer<Void>, Size, Size, Pointer<LibcFile>)>(
+  symbol: 'fread',
+  assetId: 'libc',
+  isLeaf: true,
+)
+external int libcFread(Pointer<Void> buffer, int size, int count, Pointer<LibcFile> file);
+
+@Native<Int32 Function(Pointer<LibcFile>)>(symbol: 'fclose', assetId: 'libc', isLeaf: true)
+external int libcFclose(Pointer<LibcFile> file);
+
+/// [string] を NUL で終わる UTF-8 にして libc の malloc の領域に置く。
+/// 使い終わったら [libcFree] で手放す。
+Pointer<Uint8> toNativeUtf8(String string) {
+  final Uint8List encoded = utf8.encode(string);
+  final Pointer<Uint8> pointer = libcMalloc(encoded.length + 1).cast<Uint8>();
+  final Uint8List view = pointer.asTypedList(encoded.length + 1);
+  view.setAll(0, encoded);
+  view[encoded.length] = 0;
+  return pointer;
+}
+
+/// NUL で終わる UTF-8 の文字列を読む。
+String fromNativeUtf8(Pointer<Uint8> pointer) {
+  var length = 0;
+  while (pointer[length] != 0) {
+    length++;
+  }
+  return utf8.decode(pointer.asTypedList(length));
+}
+
+/// 環境変数 [name] の値。無ければ null。
+String? getEnvironmentVariable(String name) {
+  final Pointer<Uint8> nativeName = toNativeUtf8(name);
+  try {
+    final Pointer<Uint8> value = libcGetenv(nativeName);
+    return value == nullptr ? null : fromNativeUtf8(value);
+  } finally {
+    libcFree(nativeName.cast<Void>());
+  }
+}
+
+/// [path] のファイルを丸ごと読む。開けなければ null。
+Uint8List? readFileBytes(String path) {
+  final Pointer<Uint8> nativePath = toNativeUtf8(path);
+  final Pointer<Uint8> mode = toNativeUtf8('rb');
+  final Pointer<LibcFile> file = libcFopen(nativePath, mode);
+  libcFree(nativePath.cast<Void>());
+  libcFree(mode.cast<Void>());
+  if (file == nullptr) {
+    return null;
+  }
+  const chunkSize = 64 * 1024;
+  final Pointer<Uint8> chunk = libcMalloc(chunkSize).cast<Uint8>();
+  final builder = BytesBuilder(copy: false);
+  try {
+    while (true) {
+      final int read = libcFread(chunk.cast<Void>(), 1, chunkSize, file);
+      if (read <= 0) {
+        break;
+      }
+      builder.add(Uint8List.fromList(chunk.asTypedList(read)));
+      if (read < chunkSize) {
+        break;
+      }
+    }
+  } finally {
+    libcFree(chunk.cast<Void>());
+    libcFclose(file);
+  }
+  return builder.takeBytes();
+}

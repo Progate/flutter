@@ -1,0 +1,46 @@
+# dart:_engine（BrowserOS 版）に入れるファイル。lib/src/ からの相対パス。
+#
+# 上流の engine/ のうち DOM に依らないもの
+engine/alarm_clock.dart
+engine/arena.dart
+engine/backend/image.dart
+engine/backend/path.dart
+engine/color_filter.dart
+engine/image_format_detector.dart
+engine/layer/layer.dart
+engine/layer/layer_painting.dart
+engine/layer/layer_scene_builder.dart
+engine/layer/layer_tree.dart
+engine/layer/layer_visitor.dart
+engine/layer/n_way_canvas.dart
+engine/occlusion_map.dart
+engine/plugins.dart
+engine/pointer_converter.dart
+engine/primitives/path.dart
+engine/primitives/path_metrics.dart
+engine/services/buffers.dart
+engine/services/message_codec.dart
+engine/services/message_codecs.dart
+engine/services/serialization.dart
+engine/shader_data.dart
+engine/text/paragraph.dart
+engine/validators.dart
+engine/vector_math.dart
+#
+# BrowserOS 版（上流の DOM・JS に依るものの置き換え）
+engine_browseros/assets.dart
+engine_browseros/compositing.dart
+engine_browseros/fonts.dart
+engine_browseros/frame_service.dart
+engine_browseros/frame_timing_recorder.dart
+engine_browseros/image.dart
+engine_browseros/initialization.dart
+engine_browseros/libc.dart
+engine_browseros/native_memory.dart
+engine_browseros/platform_dispatcher.dart
+engine_browseros/platform_views.dart
+engine_browseros/profiler.dart
+engine_browseros/renderer.dart
+engine_browseros/semantics.dart
+engine_browseros/util.dart
+engine_browseros/window.dart
