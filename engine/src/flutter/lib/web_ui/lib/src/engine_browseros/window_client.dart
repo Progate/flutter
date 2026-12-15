@@ -137,6 +137,13 @@ class WindowClient implements FramePresenter {
 
   static String _windowTitle() => getEnvironmentVariable('FLUTTER_WINDOW_TITLE') ?? 'Flutter';
 
+  /// 窓の画素と論理の 1px の比。Flutter の Linux の embedder（GTK）と同じく環境変数 GDK_SCALE で受ける。
+  /// 正の数でなければ 1。
+  static final double _scale = () {
+    final double? scale = double.tryParse(getEnvironmentVariable('GDK_SCALE') ?? '');
+    return scale != null && scale.isFinite && scale > 0 ? scale : 1.0;
+  }();
+
   static List<int>? _parseIpv4(String host) {
     final List<int?> octets = host.split('.').map(int.tryParse).toList();
     if (octets.length != 4 || octets.any((int? octet) => octet == null || octet < 0 || octet > 255)) {
@@ -282,7 +289,7 @@ class WindowClient implements FramePresenter {
     _width = width;
     _height = height;
     final EngineFlutterView? view = EnginePlatformDispatcher.instance.implicitView;
-    view?.setPhysicalSize(ui.Size(width.toDouble(), height.toDouble()));
+    view?.setPhysicalSize(ui.Size(width.toDouble(), height.toDouble()), devicePixelRatio: _scale);
     // 大きさが変わったら描き直す（configure の後は前の絵が窓に合わない）。
     EnginePlatformDispatcher.instance.scheduleFrame();
   }
