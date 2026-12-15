@@ -19,10 +19,11 @@ import 'dart:ui' show Display, FlutterView;
 import 'package:flutter/foundation.dart';
 
 import '../foundation/_features.dart';
-// dart:io が無いところ（ウェブと、dart2wasm の standalone で組む BrowserOS）では、
-// 複数の窓を持たないほうを使う。_window_io.dart は Linux・macOS・Windows の
-// ネイティブの関数を dart:ffi で呼ぶ（構造体を値で返すものがあり、dart2wasm では組めない）。
-import '_window_web.dart' if (dart.library.io) '_window_io.dart' as window_impl;
+// ネイティブ（Dart VM）でだけ複数の窓の実装を使い、ウェブと、dart2wasm の standalone で組む BrowserOS では
+// 複数の窓を持たないほうを使う。_window_io.dart は Linux・macOS・Windows のネイティブの関数を dart:ffi で
+// 呼ぶ（構造体を値で返すものがあり、dart2wasm では組めない）。BrowserOS は dart:io を持つので
+// dart.library.io では分けられず、dart2wasm が持たない dart:isolate（VM だけが条件付き import に出す）で分ける。
+import '_window_web.dart' if (dart.library.isolate) '_window_io.dart' as window_impl;
 import '_window_positioner.dart';
 import 'basic.dart';
 import 'binding.dart';
