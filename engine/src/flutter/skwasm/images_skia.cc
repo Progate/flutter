@@ -4,29 +4,24 @@
 
 #include "flutter/skwasm/images.h"
 
-#include <GLES2/gl2.h>
-#include <GLES2/gl2ext.h>
-#include <emscripten/html5_webgl.h>
-
 #include "flutter/display_list/geometry/dl_geometry_conversions.h"
 #include "flutter/display_list/image/dl_image_skia.h"
 #include "flutter/display_list/skia/dl_sk_conversions.h"
 #include "flutter/display_list/skia/dl_sk_dispatcher.h"
+#include "third_party/skia/include/codec/SkBmpDecoder.h"
+#include "third_party/skia/include/codec/SkCodec.h"
+#include "third_party/skia/include/codec/SkGifDecoder.h"
+#include "third_party/skia/include/codec/SkIcoDecoder.h"
+#include "third_party/skia/include/codec/SkJpegDecoder.h"
+#include "third_party/skia/include/codec/SkPngDecoder.h"
+#include "third_party/skia/include/codec/SkWbmpDecoder.h"
+#include "third_party/skia/include/codec/SkWebpDecoder.h"
 #include "third_party/skia/include/core/SkColorSpace.h"
 #include "third_party/skia/include/core/SkData.h"
 #include "third_party/skia/include/core/SkImage.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkPicture.h"
 #include "third_party/skia/include/core/SkPictureRecorder.h"
-#include "third_party/skia/include/gpu/GpuTypes.h"
-#include "third_party/skia/include/gpu/ganesh/GrBackendSurface.h"
-#include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
-#include "third_party/skia/include/gpu/ganesh/GrExternalTextureGenerator.h"
-#include "third_party/skia/include/gpu/ganesh/SkImageGanesh.h"
-#include "third_party/skia/include/gpu/ganesh/SkSurfaceGanesh.h"
-#include "third_party/skia/include/gpu/ganesh/gl/GrGLBackendSurface.h"
-#include "third_party/skia/include/gpu/ganesh/gl/GrGLInterface.h"
-#include "third_party/skia/include/gpu/ganesh/gl/GrGLTypes.h"
 
 namespace {
 
@@ -51,60 +46,34 @@ SkAlphaType AlphaTypeForPixelFormat(Skwasm::PixelFormat format) {
   }
 }
 
-class ExternalWebGLTexture : public GrExternalTexture {
- public:
-  ExternalWebGLTexture(GrBackendTexture backend_texture,
-                       GLuint texture_id,
-                       EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
-      : backend_texture_(backend_texture),
-        texture_id_(texture_id),
-        web_gl_context_(context) {}
-
-  GrBackendTexture getBackendTexture() override { return backend_texture_; }
-
-  void dispose() override {
-    Skwasm::makeCurrent(web_gl_context_);
-    glDeleteTextures(1, &texture_id_);
+// Flutter の Skia は SK_DISABLE_LEGACY_INIT_DECODERS で組むので、
+// デコーダーを自分で選ぶ。
+std::unique_ptr<SkCodec> CodecForEncodedData(sk_sp<SkData> data) {
+  const void* bytes = data->data();
+  size_t size = data->size();
+  if (SkPngDecoder::IsPng(bytes, size)) {
+    return SkPngDecoder::Decode(std::move(data), nullptr);
   }
-
- private:
-  GrBackendTexture backend_texture_;
-  GLuint texture_id_;
-  EMSCRIPTEN_WEBGL_CONTEXT_HANDLE web_gl_context_;
-};
-
-class TextureSourceImageGenerator : public GrExternalTextureGenerator {
- public:
-  TextureSourceImageGenerator(SkImageInfo ii,
-                              Skwasm::SkwasmObject texture_source,
-                              Skwasm::Surface* surface)
-      : GrExternalTextureGenerator(ii),
-        texture_source_wrapper_(
-            surface->CreateTextureSourceWrapper(texture_source)) {}
-
-  std::unique_ptr<GrExternalTexture> generateExternalTexture(
-      GrRecordingContext* context,
-      skgpu::Mipmapped mipmapped) override {
-    GrGLTextureInfo gl_info;
-    gl_info.fID = skwasm_createGlTextureFromTextureSource(
-        texture_source_wrapper_->GetTextureSource(), fInfo.width(),
-        fInfo.height());
-    gl_info.fFormat = GL_RGBA8_OES;
-    gl_info.fTarget = GL_TEXTURE_2D;
-
-    auto backend_texture = GrBackendTextures::MakeGL(
-        fInfo.width(), fInfo.height(), skgpu::Mipmapped::kNo, gl_info);
-
-    // In order to bind the image source to the texture, makeTexture has changed
-    // which texture is "in focus" for the WebGL context.
-    GrAsDirectContext(context)->resetContext(kTextureBinding_GrGLBackendState);
-    return std::make_unique<ExternalWebGLTexture>(
-        backend_texture, gl_info.fID, emscripten_webgl_get_current_context());
+  if (SkJpegDecoder::IsJpeg(bytes, size)) {
+    return SkJpegDecoder::Decode(std::move(data), nullptr);
   }
-
- private:
-  std::unique_ptr<Skwasm::TextureSourceWrapper> texture_source_wrapper_;
-};
+  if (SkWebpDecoder::IsWebp(bytes, size)) {
+    return SkWebpDecoder::Decode(std::move(data), nullptr);
+  }
+  if (SkGifDecoder::IsGif(bytes, size)) {
+    return SkGifDecoder::Decode(std::move(data), nullptr);
+  }
+  if (SkBmpDecoder::IsBmp(bytes, size)) {
+    return SkBmpDecoder::Decode(std::move(data), nullptr);
+  }
+  if (SkIcoDecoder::IsIco(bytes, size)) {
+    return SkIcoDecoder::Decode(std::move(data), nullptr);
+  }
+  if (SkWbmpDecoder::IsWbmp(bytes, size)) {
+    return SkWbmpDecoder::Decode(std::move(data), nullptr);
+  }
+  return nullptr;
+}
 
 }  // namespace
 
@@ -124,19 +93,6 @@ sk_sp<flutter::DlImage> MakeImageFromPicture(flutter::DisplayList* display_list,
       SkImages::BitDepth::kU8, SkColorSpace::MakeSRGB()));
 }
 
-sk_sp<flutter::DlImage> MakeImageFromTexture(SkwasmObject texture_source,
-                                             int width,
-                                             int height,
-                                             Skwasm::Surface* surface) {
-  return flutter::DlImageSkia::Make(SkImages::DeferredFromTextureGenerator(
-      std::unique_ptr<TextureSourceImageGenerator>(
-          new TextureSourceImageGenerator(
-              SkImageInfo::Make(width, height,
-                                SkColorType::kRGBA_8888_SkColorType,
-                                SkAlphaType::kPremul_SkAlphaType),
-              texture_source, surface))));
-}
-
 sk_sp<flutter::DlImage> MakeImageFromPixels(SkData* data,
                                             int width,
                                             int height,
@@ -147,5 +103,18 @@ sk_sp<flutter::DlImage> MakeImageFromPixels(SkData* data,
                         AlphaTypeForPixelFormat(pixel_format),
                         SkColorSpace::MakeSRGB()),
       sk_ref_sp(data), row_byte_count));
+}
+
+sk_sp<flutter::DlImage> MakeImageFromEncoded(SkData* data) {
+  std::unique_ptr<SkCodec> codec = CodecForEncodedData(sk_ref_sp(data));
+  if (!codec) {
+    return nullptr;
+  }
+  // EXIF の向きを当てたうえで、ラスターの画像にまでデコードしておく。
+  sk_sp<SkImage> image = std::get<0>(codec->getImage());
+  if (!image) {
+    return nullptr;
+  }
+  return flutter::DlImageSkia::Make(std::move(image));
 }
 }  // namespace Skwasm

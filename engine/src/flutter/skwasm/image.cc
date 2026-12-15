@@ -5,7 +5,6 @@
 #include "flutter/skwasm/export.h"
 #include "flutter/skwasm/images.h"
 #include "flutter/skwasm/live_objects.h"
-#include "flutter/skwasm/skwasm_support.h"
 #include "flutter/skwasm/surface.h"
 #include "flutter/skwasm/wrappers.h"
 
@@ -29,14 +28,15 @@ SKWASM_EXPORT flutter::DlImage* image_createFromPixels(
       .release();
 }
 
-SKWASM_EXPORT flutter::DlImage* image_createFromTextureSource(
-    SkwasmObject texture_source,
-    int width,
-    int height,
-    Skwasm::Surface* surface) {
+// エンコード済みのバイト列（PNG・JPEG・WebP・GIF など）をデコードして画像を作る。
+// 読めなければ nullptr。
+SKWASM_EXPORT flutter::DlImage* image_createFromEncoded(SkData* data) {
+  sk_sp<flutter::DlImage> image = Skwasm::MakeImageFromEncoded(data);
+  if (!image) {
+    return nullptr;
+  }
   Skwasm::live_image_count++;
-  return Skwasm::MakeImageFromTexture(texture_source, width, height, surface)
-      .release();
+  return image.release();
 }
 
 SKWASM_EXPORT void image_ref(flutter::DlImage* image) {
