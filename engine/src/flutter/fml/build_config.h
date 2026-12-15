@@ -111,6 +111,10 @@
 #elif defined(__EMSCRIPTEN__)
 #define FML_ARGH_CPU_32_BITS 1
 #define FML_ARCH_CPU_LITTLE_ENDIAN 1
+#elif defined(__wasm32__)
+// BrowserOS（wasm32-unknown-linux-musl）
+#define FML_ARCH_CPU_32_BITS 1
+#define FML_ARCH_CPU_LITTLE_ENDIAN 1
 #else
 #error Please add support for your architecture in flutter/fml/build_config.h
 #endif
