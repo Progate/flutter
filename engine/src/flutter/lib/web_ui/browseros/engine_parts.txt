@@ -44,3 +44,4 @@ engine_browseros/renderer.dart
 engine_browseros/semantics.dart
 engine_browseros/util.dart
 engine_browseros/window.dart
+engine_browseros/window_client.dart

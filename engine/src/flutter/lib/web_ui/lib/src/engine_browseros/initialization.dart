@@ -59,6 +59,7 @@ void initializeEngine() {
     return;
   }
   _engineInitialized = true;
+  connectWindow();
   unawaited(_loadAssetFonts());
 }
 
