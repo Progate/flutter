@@ -14,9 +14,14 @@ import 'package:ui/src/engine.dart';
 /// 上流は JS の FinalizationRegistry を包んでいる。BrowserOS では dart:core の
 /// [Finalizer]（dart2wasm の standalone では埋め込み側が後始末を呼ぶ）を使う。
 class NativeMemoryFinalizer {
-  NativeMemoryFinalizer(void Function(Object) cleanup) : _finalizer = Finalizer<Object>(cleanup);
+  // dart2wasm の standalone の Finalizer は、GC の後に後始末を `Finalizer<dynamic>` として読む。
+  // `Finalizer<Object>` だと `void Function(Object)` が `void Function(dynamic)` として通らず
+  // TypeError になり、dispose されなかった画像や Picture が 1 つ回収されただけでアプリが終了する。
+  // `Object?` で受けて、[cleanup] に渡すところで null を外す。
+  NativeMemoryFinalizer(void Function(Object) cleanup)
+    : _finalizer = Finalizer<Object?>((Object? value) => cleanup(value!));
 
-  final Finalizer<Object> _finalizer;
+  final Finalizer<Object?> _finalizer;
 
   /// Attaches this finalizer to [target].
   void attach(Object target, Object value, {Object? detach}) {
